@@ -174,16 +174,17 @@ class STM32BL:
         self.baudrate = self.initial_baudrate = sp.baudrate
 
         if not success_threshold:
-            activated = False
-            for _ in range(5):
-                self.ser.send_data(self.ACTIVATE.to_bytes())
-                time.sleep(0.1)
-                resp = self.ser.recv_all()
-                if resp or any(b in (self.ACK, self.NACK) for b in resp):
-                    activated = True
-                    break
-            self.ser.reset_input()
-            return activated
+            try:
+                for _ in range(5):
+                    self.ser.reset_input()
+                    self.ser.send_data(self.ACTIVATE.to_bytes())
+                    time.sleep(0.1)
+
+                    if (resp := self.ser.recv_all()) and any(b in {self.ACK, self.NACK} for b in resp):
+                        return True
+                return False
+            finally:
+                self.ser.reset_input()
 
         def sync_rate(baud: int, bar: tqdm) -> float:
             try:
@@ -195,9 +196,9 @@ class STM32BL:
             response_count = 0
             for _ in range(tune_requests):
                 bar.update(1)
-                self.ser.send_data(b"\x7f")
+                self.ser.send_data(self.ACTIVATE.to_bytes())
                 time.sleep(max(byte_time * 2, 0.002))
-                self.ser.send_data(b"\x7f")
+                self.ser.send_data(self.ACTIVATE.to_bytes())
                 time.sleep(max(byte_time * 4, 0.005))
                 resp = self.ser.recv_all()
                 if not resp or not any(b in (self.ACK, self.NACK) for b in resp):
