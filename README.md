@@ -47,11 +47,11 @@ When all devices are executing a user application, there is a chance that during
 Application firmware **must not respond to UART requests** after silent command is issued until it receives explicit permission.  
 So while programming, all targets must remain completely silent. If any inactive target responds to UART traffic during flash operations, programming will fail.  
 
-The exact method is system-dependent and must be implemented in `context.py:be_quiet()`.
+The exact method is system-dependent and must be implemented in `context.py:pre()`.
 
 #### 2. Entering the STM32 ROM bootloader
 Take into account that only one target should be put into bootloader and other devices must be silent.
-`context.py:enter_bootloader()` must define how a selected target is forced into the STM32 system (ROM) bootloader.  
+`context.py:pre()` must mute inactive targets and force the selected target into the STM32 system (ROM) bootloader.  
 This can be done using either:
 
 - Software approach

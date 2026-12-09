@@ -37,111 +37,46 @@ def modbus_crc(data: bytes) -> int:
     return crc
 
 
-def be_quiet(sp: SerialPort, bl_baudrate: int):
-    """Send mute command to all devices
-
-    Args:
-        sp (SerialPort): The serial port to use
-        bl_baudrate (int): Original bootloader baudrate
-    """
-
-    dev_id = 0xFFFF  # Broadcast ID
-    orig_baudrate = bl_baudrate
-    orig_parity = serial.PARITY_EVEN
+def _send_context_frame(sp: SerialPort, dev_id: int, command: int, repeat: int = 5, delay: float = 0.2) -> None:
+    """Send an application-context command and restore serial settings."""
+    orig_baudrate = sp.baudrate
+    orig_parity = sp.parity
 
     try:
-        time.sleep(7)  # Wait while previous device enters main app
-        log.info("sending mute command")
-
-        # Cache original settings
-        orig_baudrate = sp.baudrate
-        orig_parity = sp.parity
-
-        # Force non bootloader (application) settings
-        sp.baudrate = 57600
+        sp.baudrate = 115200
         sp.parity = serial.PARITY_NONE
 
-        # Frame without CRC
-        frame = struct.pack(
-            "<BBHBBBB",  # < = little-endian, B = uint8_t, H = uint16_t
-            0xAA,  # Preamble
-            1,  # Frame length // 10
-            dev_id,  # Device ID (uint16)
-            0x03,  # Command type
-            0xDA,  # Command: mute device
-            0,  # Reserved
-            0,  # Reserved
-        )
+        frame = struct.pack("<BBHBBBB", 0xAA, 1, dev_id, 0x03, command, 0, 0)
         frame += modbus_crc(frame).to_bytes(2, "little")
 
-        for _ in range(5):
+        for _ in range(repeat):
             sp.send_data(frame)
-            time.sleep(0.5)
-    except Exception as e:
-        log.exception(f"error sending mute command: {e}")
-        raise
-    finally:
-        # Restore original settings
-        sp.baudrate = orig_baudrate
-        sp.parity = orig_parity
-        sp.reset_input()
-        time.sleep(0.5)
-
-
-def enter_bootloader(sp: SerialPort, dev_id: int, bl_baudrate: int):
-    """Send enter bootloader command to a specific device
-
-    Args:
-        sp (SerialPort): The serial port to use
-        dev_id (int): The device ID to send the command to
-        bl_baudrate (int): Original bootloader baudrate
-
-    """
-
-    orig_baudrate = bl_baudrate
-    orig_parity = serial.PARITY_EVEN
-
-    try:
-        log.info(f"target ID{dev_id}: sending enter bootloader command")
-
-        if dev_id < 0 or dev_id > 0xFFFF:
-            raise ValueError(f"invalid device ID: {dev_id}, must be 0-65535")
-
-        # Cache original settings
-        orig_baudrate = sp.baudrate
-        orig_parity = sp.parity
-
-        # Force non bootloader (application) settings
-        sp.baudrate = 57600
-        sp.parity = serial.PARITY_NONE
-
-        # Frame without CRC
-        frame = struct.pack(
-            "<BBHBBBB",  # < = little-endian, B = uint8_t, H = uint16_t
-            0xAA,  # Preamble
-            1,  # Frame length // 10
-            dev_id,  # Device ID (uint16)
-            0x03,  # Command type
-            0xDF,  # Command: enter bootloader
-            0,  # Reserved
-            0,  # Reserved
-        )
-        frame += modbus_crc(frame).to_bytes(2, "little")
-
-        time.sleep(0.5)
-        for _ in range(5):
-            sp.send_data(frame)
-            time.sleep(0.2)
+            time.sleep(delay)
     except serial.SerialException as se:
-        log.exception(f"serial error sending enter bootloader command: {se}")
+        log.exception(f"serial error sending context command: {se}")
         sp.reconnect(se)
         raise
-    except Exception as e:
-        log.exception(f"error sending enter bootloader command: {e}")
-        raise
     finally:
-        # Restore original settings
-        sp.baudrate = orig_baudrate
-        sp.parity = orig_parity
-        sp.reset_input()
-        time.sleep(7)  # Wait for device to enter bootloader
+        if getattr(sp, "is_open", False):
+            sp.baudrate = orig_baudrate
+            sp.parity = orig_parity
+            sp.reset_input()
+
+
+def pre(sp: SerialPort, dev_id: int) -> None:
+    """Mute all devices, then put the selected device into bootloader mode."""
+    if dev_id < 0 or dev_id > 0xFFFF:
+        raise ValueError(f"invalid device ID: {dev_id}, must be 0-65535")
+
+    time.sleep(7)
+    log.info("sending mute command")
+    _send_context_frame(sp, 0xFFFF, 0xDA, repeat=5, delay=0.5)
+
+    time.sleep(0.5)
+    log.info(f"target ID{dev_id}: sending enter bootloader command")
+    _send_context_frame(sp, dev_id, 0xDF, repeat=5, delay=0.2)
+    time.sleep(7)
+
+
+def post(sp: SerialPort, dev_id: int) -> None:
+    """Reserved for context-specific cleanup after target programming."""

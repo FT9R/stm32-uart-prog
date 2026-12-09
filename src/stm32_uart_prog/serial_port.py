@@ -23,7 +23,7 @@ class SerialPort(serial.Serial):
             self.log.error(f"{port}: could not find port")
             raise SerialException(f"{port}: could not find port")
 
-        super().__init__(port, baudrate, 8, parity, 1, timeout, exclusive=True)
+        super().__init__(port=port, baudrate=baudrate, bytesize=8, parity=parity, stopbits=1, timeout=timeout, exclusive=True)
         self.log.info(f"opened: {self}")
 
     def reconnect(self, se: SerialException | Exception):
@@ -72,8 +72,6 @@ class SerialPort(serial.Serial):
         try:
             if stall_timeout < 0:
                 raise ValueError("stall_timeout must be a non-negative float")
-            if (stall_timeout * 1000) % 10 != 0:
-                raise ValueError("stall_timeout must be a multiple of 0.01 seconds (10 ms)")
             if not getattr(self, "is_open", False):
                 raise SerialException("port is not open during recv_data")
 
@@ -95,9 +93,9 @@ class SerialPort(serial.Serial):
                         self.log.warning(f"stall timeout after waiting for {size} bytes, got {len(data)} bytes {data.hex(sep=' ').upper()}")
                         return bytes(data)
                     else:
-                        time.sleep(1e-2)
+                        time.sleep(min(1e-2, stall_timeout))
             else:
-                data = self.read(size)  # Read with default timeout
+                data = bytearray(self.read(size))  # Read with default timeout
 
             data_length = len(data)
             if data_length == size:
@@ -141,50 +139,58 @@ class SerialPort(serial.Serial):
         except (SerialException, Exception) as se_e:
             self.reconnect(se_e)
 
+    def reset_output(self):
+        try:
+            if getattr(self, "is_open", False):
+                self.reset_output_buffer()
+            else:
+                raise SerialException("port is not open during reset_output")
+        except (SerialException, Exception) as se_e:
+            self.reconnect(se_e)
+
     @classmethod
     def __scan_ports(cls):
+        cls.ports_valid.clear()
         ports = serial.tools.list_ports.comports()
-        for i, (port, desc, hwid) in enumerate(ports):
-            dev = ports[i]
-            cls.ports_valid[port] = f"{desc}, manufacturer: {dev.manufacturer}, location: {dev.location}"
+        for dev in ports:
+            port_key = dev.device.upper() if sys.platform.startswith("win") else dev.device
+            cls.ports_valid[port_key] = f"{dev.description}, manufacturer: {dev.manufacturer}, location: {dev.location}"
         log.info(f"Available ports:\n{chr(10).join(f'{k}: {v}' for k, v in cls.ports_valid.items())}")
 
     @classmethod
     def pick_port(cls):
         dev_name = "COM" if sys.platform.startswith("win") else "/dev/tty"
         candidates: list[tuple[str, str]] = []
-        choise = str()
+        choice = str()
 
-        try:
-            # Get all ports
-            cls.__scan_ports()
-            for port, desc in cls.ports_valid.items():
-                if port.startswith(dev_name):
-                    candidates.append((port, desc))
+        # Get all ports
+        cls.__scan_ports()
+        for port, desc in cls.ports_valid.items():
+            if port.startswith(dev_name):
+                candidates.append((port, desc))
 
-            # Filter by name
-            if candidates:
-                print("Available ports:")
-                for i, (port, desc) in enumerate(candidates):
-                    print(f"\t[{i}] - {port}: {desc}")
-            else:
-                print("No ports found")
+        # Filter by name
+        if not candidates:
+            print("No ports found")
+            raise SerialException("No serial ports found")
 
-            # Let the user choose the right one
-            while True:
-                user_input = input("Which port to use? ").strip()
-                if not user_input.isdigit():
-                    print("Invalid input: enter a non-negative integer")
-                    continue
-                index = int(user_input)
-                if index >= len(candidates):
-                    print(f"Invalid selection: enter a number between 0 and {len(candidates) - 1}")
-                    continue
-                choise, desc = candidates[index]
-                break
-        except SerialException as e:
-            log.exception(f"error creating list of ports with name {dev_name} from {cls.ports_valid}: {e}")
-        return choise
+        print("Available ports:")
+        for i, (port, desc) in enumerate(candidates):
+            print(f"\t[{i}] - {port}: {desc}")
+
+        # Let the user choose the right one
+        while True:
+            user_input = input("Which port to use? ").strip()
+            if not user_input.isdigit():
+                print("Invalid input: enter a non-negative integer")
+                continue
+            index = int(user_input)
+            if index >= len(candidates):
+                print(f"Invalid selection: enter a number between 0 and {len(candidates) - 1}")
+                continue
+            choice, _ = candidates[index]
+            break
+        return choice
 
 
 if __name__ == "__main__":

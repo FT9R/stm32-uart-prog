@@ -23,7 +23,7 @@ def expand_numbers(cells_string: str) -> list[int]:
 
 def parse_address_range(value: str) -> dict:
     raw = value.strip()
-    if raw == "-":
+    if raw in ("-", "*"):
         return {"start": None, "end": None}
 
     parts = re.split(r"[-:,]", raw)
@@ -51,6 +51,27 @@ def parse_address_range(value: str) -> dict:
     return {"start": start, "end": end}
 
 
+def positive_int(value: str) -> int:
+    ival = int(value, 0)
+    if ival <= 0:
+        raise argparse.ArgumentTypeError(f"Must be a positive integer, got '{value}'.")
+    return ival
+
+
+def non_negative_int(value: str) -> int:
+    ival = int(value, 0)
+    if ival < 0:
+        raise argparse.ArgumentTypeError(f"Must be a non-negative integer, got '{value}'.")
+    return ival
+
+
+def unit_float(value: str) -> float:
+    fval = float(value)
+    if not (0.0 <= fval <= 1.0):
+        raise argparse.ArgumentTypeError(f"Must be between 0.0 and 1.0, got '{value}'.")
+    return fval
+
+
 CRC_RANGE_HELP = (
     "STM32 CRC32 range. Forms: 'start-end' (0x08000000-0x080E0000), "
     "'start-*' / '*-end' / '*' for hex-derived defaults, or a bare 'end' address. "
@@ -59,7 +80,7 @@ CRC_RANGE_HELP = (
 )
 
 
-def args_get() -> argparse.Namespace:
+def args_get(argv: list[str] | None = None) -> argparse.Namespace:
     default_address = 0x08000000
 
     common = argparse.ArgumentParser(add_help=False)
@@ -70,7 +91,7 @@ def args_get() -> argparse.Namespace:
     )
     common.add_argument(
         "--flash-size",
-        type=lambda x: int(x, 0),
+        type=non_negative_int,
         default=0,
         help="Target MCU total flash size in bytes (for usage %% display)",
     )
@@ -108,13 +129,13 @@ def args_get() -> argparse.Namespace:
     )
     prog.add_argument(
         "--attempts-erase",
-        type=int,
+        type=positive_int,
         default=10,
         help="Number of retries for sector erase. Default %(default)s",
     )
     prog.add_argument(
         "--attempts",
-        type=int,
+        type=positive_int,
         default=10,
         help="Number of retries for any command. Default %(default)s",
     )
@@ -126,17 +147,14 @@ def args_get() -> argparse.Namespace:
     )
     prog.add_argument(
         "--baudrate",
-        type=int,
+        type=positive_int,
         default=57600,
         help="UART baudrate. Default %(default)s",
     )
     prog.add_argument(
         "--tune-threshold",
-        type=float,
+        type=unit_float,
         default=0.8,
         help="Baudrate autotune success threshold (0.0[disabled]-1.0). Default %(default)s",
     )
-    return parser.parse_args()
-
-
-args = args_get()
+    return parser.parse_args(argv)

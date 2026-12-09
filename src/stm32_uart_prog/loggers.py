@@ -79,14 +79,15 @@ def setup_logger(
     :param autoflush: If `True`, forces the operating system to flush and sync logs to disk immediately after every write
     """
     logger = logging.getLogger(name)
-    if logger.hasHandlers():
-        logger.handlers.clear()
+    for handler in logger.handlers[:]:
+        handler.close()
+        logger.removeHandler(handler)
     if level is None:
         logger.disabled = True
         return ContextAdapter(logger)
     logger.disabled = False
     level = level.upper()
-    if level not in logging._nameToLevel:
+    if level not in logging.getLevelNamesMapping():
         print(f"Invalid level '{level}'. Forcing 'INFO'")
         level = "INFO"
     logger.setLevel(level)
@@ -143,24 +144,24 @@ def _demo():
     ]
 
     print("Running WITHOUT context tests...")
-    for log in loggers:
-        _run_log_tests(log, f"{log.logger.name} (No Context)")
+    for lg in loggers:
+        _run_log_tests(lg, f"{lg.logger.name} (No Context)")
 
     print("Running WITH context tests...")
-    for log in loggers:
-        ctx_string = f"{log.logger.name.upper()}_MODULE"
-        log_ctx = log.with_context(ctx_string)
-        _run_log_tests(log_ctx, f"{log.logger.name}")
+    for lg in loggers:
+        ctx_string = f"{lg.logger.name.upper()}_MODULE"
+        log_ctx = lg.with_context(ctx_string)
+        _run_log_tests(log_ctx, f"{lg.logger.name}")
 
     print("Demo complete! Verifying created log file paths:")
-    for log in loggers:
-        print(f"\nLogger: '{log.logger.name}'")
-        paths = [h.baseFilename for h in log.logger.handlers if hasattr(h, "baseFilename")]
+    for lg in loggers:
+        print(f"\nLogger: '{lg.logger.name}'")
+        paths = [h.baseFilename for h in lg.logger.handlers if hasattr(h, "baseFilename")]
         for path in paths:
             print(f"Created file: {path}")
 
 
+log = setup_logger("gen", level=None)
+
 if __name__ == "__main__":
     _demo()
-else:
-    log = setup_logger("gen", level=None)

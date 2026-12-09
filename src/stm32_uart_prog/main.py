@@ -3,9 +3,10 @@ from datetime import timedelta
 
 from tqdm import tqdm
 
-from .arg_parser import args
+from . import loggers
+from .arg_parser import args_get
 from .bootloader import *
-from .context import be_quiet, enter_bootloader
+from .context import post, pre
 
 
 def proposal_to_continue(proposal: str, interrupted: str, continued: str = " "):
@@ -21,7 +22,7 @@ def proposal_to_continue(proposal: str, interrupted: str, continued: str = " "):
             if continued:
                 print(continued)
             return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         print(f"{RED}KeyboardInterrupt detected{RESET}")
         print(interrupted)
         return 0
@@ -54,16 +55,15 @@ def program_hex(bl: STM32BL, target_id: int, total_bar: tqdm):
 
     warn_detected = False
 
-    for sector in bl.used_sectors:
-        total_bar.set_postfix(id=target_id, sector=f"{sector+1}/{len(bl.used_sectors)}")
+    for sector_idx, sector in enumerate(bl.used_sectors, 1):
+        total_bar.set_postfix(id=target_id, sector=f"{sector} ({sector_idx}/{len(bl.used_sectors)})")
         start, size = bl.FLASH_SECTORS[sector]
         chunks = size // bl.CHUNK
 
         for erase_attempt in range(bl.attempts_erase):
             time.sleep(0.1)
             bl.ser.reset_input()
-            bl.ser.reset_input_buffer()
-            bl.ser.reset_output_buffer()
+            bl.ser.reset_output()
             if not bl.erase_sector(sector):
                 warn_detected = True
                 log.warning(f"sector {sector}: erase attempt {erase_attempt + 1} failed")
@@ -75,7 +75,7 @@ def program_hex(bl: STM32BL, target_id: int, total_bar: tqdm):
             for i in range(chunks):
                 offset = i * bl.CHUNK
                 chunk_start = start + offset
-                chunk = bytes(bl.data[chunk_start - bl.min_addr : chunk_start - bl.min_addr + bl.CHUNK])
+                chunk = bl.get_chunk(chunk_start, bl.CHUNK)
                 if all(b == 0xFF for b in chunk):
                     total_bar.update(1)
                     credited += 1
@@ -148,10 +148,20 @@ def retry(fn, *, attempts=20, delay=0.5):
 
 
 def main():
+    args = args_get()
+    loggers.log = loggers.setup_logger("gen", split=True, level=args.loglvl)
+    print(f"///// Initialized {__package__ or 'stm32_uart_prog'} with {str(args).replace('Namespace', 'args', 1)}")
+
     start_time = 0.0
+    sp: SerialPort | None = None
     log.info(f"args: {args}")
     hexfile = os.path.abspath(args.hexfile)
-    targets = tuple(getattr(args, "targets", ()) or ())
+    raw_targets = getattr(args, "targets", None)
+    targets: tuple[int, ...] = (
+        tuple(target for target in raw_targets if isinstance(target, int))
+        if isinstance(raw_targets, (list, tuple))
+        else ()
+    )
     prog_status = {id: "Undefined" for id in targets}
     STM32BL.attempts_erase = getattr(args, "attempts_erase", 1) or 1
     STM32BL.attempts_cmd = getattr(args, "attempts", 1) or 1
@@ -160,6 +170,11 @@ def main():
         bl = STM32BL(hexfile, args.flash_size, args.crc_range)
         if args.command == "stat":
             return
+        if not targets:
+            raise ValueError("No targets specified")
+        invalid_sectors = [s for s in args.erase if not (0 <= s < len(STM32BL.FLASH_SECTORS))]
+        if invalid_sectors:
+            raise ValueError(f"Invalid sector(s) for --erase: {invalid_sectors} (valid: 0..{len(STM32BL.FLASH_SECTORS) - 1})")
         if bl.min_addr != args.address:
             if not proposal_to_continue(
                 f"{YELLOW}Non-default application start address detected: from hexfile - {hex(bl.min_addr)}, from args - {hex(args.address)}.\nContinue? (yes/no){RESET}",
@@ -182,7 +197,6 @@ def main():
         # Set the connection up
         port = SerialPort.pick_port()
         sp = SerialPort(port, STM32BL.initial_baudrate, serial.PARITY_EVEN, 0.1)
-
         start_time = time.time()
         with tqdm(desc="Tot", total=total_chunks, leave=False, unit="chunk", dynamic_ncols=True, smoothing=0.8, position=1) as total_bar:
             for target_id in targets:
@@ -195,20 +209,23 @@ def main():
                         ):
                             raise InterruptedError
                     total_bar.write(f"\nProgramming target ID {BLUE}{target_id}{RESET}")
+
+                    # Reset serial port state for each target
+                    sp.baudrate = STM32BL.initial_baudrate
+                    sp.parity = serial.PARITY_EVEN
+                    sp.timeout = 0.1
+                    sp.reset_input()
+
                     # Send activate bootloader command first, even if not in bootloader mode
                     # This helps to ensure that target will calculate proper baudrate/parity later
                     # If not in bootloader mode, target wont respond
                     if bl.sync(sp, total_bar, target_id):
                         total_bar.write("Bootloader already activated")
                     else:
-                        # Mute all devices before starting, so they won't interfere with each other
-                        retry(lambda: be_quiet(sp, bl.baudrate))
-                        total_bar.refresh()
-
-                        # Put target into bootloader mode
-                        retry(lambda: enter_bootloader(sp, target_id, bl.baudrate))
+                        retry(lambda: pre(sp, target_id))
                     total_bar.refresh()
-                    bl.sync(sp, total_bar, target_id, success_threshold=args.tune_threshold)
+                    if not bl.sync(sp, total_bar, target_id, success_threshold=args.tune_threshold):
+                        raise RuntimeError(f"target ID{target_id} - could not sync bootloader")
                     bl.baud_tune(total_bar, 1000, args.tune_threshold)
                     pid = bl.get_pid()
                     if not pid:
@@ -233,6 +250,8 @@ def main():
                             else:
                                 log.warning(f"sector {sector}: pre-erase attempt {erase_attempt + 1} failed")
                                 total_bar.write(f"\tRetry sector {sector}, pre-erase attempt {erase_attempt + 1}/{bl.attempts_erase}")
+                        else:
+                            raise RuntimeError(f"sector {sector}: pre-erase failed after {bl.attempts_erase} attempts")
 
                     # Program the target
                     prog_status[target_id] = program_hex(bl, target_id, total_bar)
@@ -250,6 +269,7 @@ def main():
                     total_bar.write(f"{RED}Programming failed ({e}){RESET}")
                     prog_status[target_id] = "Fail"
                     log.exception(f"target ID{target_id}: error during programming - {e}")
+                retry(lambda: pre(sp, target_id))
     except (KeyboardInterrupt, InterruptedError):
         print(f"\n{YELLOW}Operation cancelled by user{RESET}")
     except serial.SerialException as se:
@@ -268,6 +288,11 @@ def main():
         print(f"{RED}An unhandled exception has occurred: {e}{RESET}")
         log.exception(f"{e}")
     finally:
+        if sp is not None and getattr(sp, "is_open", False):
+            try:
+                sp.close()
+            except Exception as e:
+                log.warning(f"failed to close serial port: {e}")
         if start_time:
             print("\nProgramming summary:")
             for id, status in prog_status.items():

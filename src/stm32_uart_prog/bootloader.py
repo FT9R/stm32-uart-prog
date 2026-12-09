@@ -62,12 +62,13 @@ class STM32BL:
     }
     COMMAND_REQUIRED = {f"0x{b:02X}" for b in COMMAND_SET.values()}
 
-    def __init__(self, hexfile: str = "", flash_size: int = 0, crc_range: dict[str, int] = {}):
+    def __init__(self, hexfile: str = "", flash_size: int = 0, crc_range: dict[str, int | None] | None = None):
         if not os.path.isfile(hexfile):
             raise RuntimeError(f"hexfile '{hexfile}' not found")
-        if not hexfile.endswith(".hex"):
-            raise RuntimeError(f"only .hex files are supported")
+        if not hexfile.lower().endswith(".hex"):
+            raise RuntimeError("only .hex files are supported")
 
+        self.baudrate = self.initial_baudrate
         self.ih = IntelHex(hexfile)
         self.ih.padding = 0xFF
         self.data = self.ih.tobinarray()
@@ -76,20 +77,29 @@ class STM32BL:
         if self.data_len == 0:
             raise ValueError(f"hexfile is empty or invalid: {hexfile}")
 
-        self.min_addr: int = self.ih.minaddr() or 0
-        self.max_addr: int = self.ih.maxaddr() or 0
-        if not self.min_addr or not self.max_addr or self.data_len == 0:
+        min_addr = self.ih.minaddr()
+        max_addr = self.ih.maxaddr()
+        if min_addr is None or max_addr is None or self.data_len == 0:
             raise ValueError("hexfile contains no addressable data")
+        self.min_addr: int = min_addr
+        self.max_addr: int = max_addr
 
-        self.used_sectors = sorted(
-            {s for addr in range(self.min_addr, self.max_addr + 1, self.CHUNK) if (s := self.__sector_for_address(addr)) is not None}
-        )
-        if not self.used_sectors:
-            raise ValueError("hexfile doesn't map to any flash sectors")
-        if self.max_addr > self.FLASH_SECTORS[-1][0] + self.FLASH_SECTORS[-1][1] - 1:
+        flash_start = self.FLASH_SECTORS[0][0]
+        flash_end = self.FLASH_SECTORS[-1][0] + self.FLASH_SECTORS[-1][1] - 1
+        if self.min_addr < flash_start or self.max_addr > flash_end:
             raise RuntimeError("hexfile content is out of target's ROM boundaries")
 
+        segments = self.ih.segments() or [(self.min_addr, self.max_addr + 1)]
+        self.used_sectors = [
+            i
+            for i, (s_start, s_size) in enumerate(self.FLASH_SECTORS)
+            if any(seg_start < s_start + s_size and seg_end > s_start for seg_start, seg_end in segments)
+        ]
+        if not self.used_sectors:
+            raise ValueError("hexfile doesn't map to any flash sectors")
+
         # CRC range resolution
+        crc_range = crc_range or {}
         req_start = crc_range.get("start")
         req_end = crc_range.get("end")
         calc_start = req_start if req_start is not None else self.min_addr
@@ -98,7 +108,7 @@ class STM32BL:
         calc_end = (calc_end + 3) & ~3
         expected_bytes = calc_end - calc_start
         if expected_bytes < 4:
-            raise SystemExit(f"resolved CRC range too small: 0x{calc_start:X}-0x{calc_end:X} " f"({expected_bytes} byte(s), need at least 4)")
+            raise ValueError(f"resolved CRC range too small: 0x{calc_start:X}-0x{calc_end:X} " f"({expected_bytes} byte(s), need at least 4)")
 
         start_idx = max(0, min(calc_start - self.min_addr, self.data_len))
         end_idx = max(0, min(calc_end - self.min_addr, self.data_len))
@@ -130,6 +140,21 @@ class STM32BL:
         log.info(f"firmware: {hexfile} ({self.data_len} bytes)")
         log.info(f"used sectors: {self.used_sectors}")
         log.info(f"CRC32: 0x{self.crc32:08X}")
+
+    def get_chunk(self, addr: int, size: int | None = None) -> bytes:
+        """Return a memory window [addr, addr + size) padded with 0xFF outside [min_addr, max_addr]."""
+        if size is None:
+            size = self.CHUNK
+        if size <= 0:
+            raise ValueError(f"chunk size must be positive, got {size}")
+        win_start = max(addr, self.min_addr)
+        win_end = min(addr + size, self.max_addr + 1)
+        if win_start >= win_end:
+            return b"\xff" * size
+        prefix = b"\xff" * (win_start - addr)
+        body = bytes(self.data[win_start - self.min_addr : win_end - self.min_addr])
+        suffix = b"\xff" * (addr + size - win_end)
+        return prefix + body + suffix
 
     def __stm32_crc32(self, data, timeout: float = 30.0) -> int:
         """Calculates the standard STM32 hardware CRC32 over 32-bit words."""
@@ -192,6 +217,7 @@ class STM32BL:
             except Exception:
                 return 0.0
 
+            self.ser.reset_input()
             byte_time = 11 / baud
             response_count = 0
             for _ in range(tune_requests):
@@ -242,13 +268,15 @@ class STM32BL:
 
         # Decide result
         if best_baud is None or best_rate < success_threshold:
+            self.baudrate = self.ser.baudrate = self.initial_baudrate
+            self.ser.reset_input()
             raise RuntimeError(f"target ID{self.__target_id} - could not sync baudrate")
 
         # Apply selected baud and finalize
+        self.baudrate = self.ser.baudrate = best_baud
         self.probe_bootloader(10, 0.01, verbose=False)
         time.sleep(0.1)
         self.ser.reset_input()
-        self.baudrate = self.ser.baudrate = best_baud
         total_bar.write(f"Sync at baudrate {best_baud} ({best_rate:.1%})")
         if not math.isclose(best_baud, self.initial_baudrate, rel_tol=0.01):
             total_bar.write(f"{YELLOW}Baudrate after sync differs from initial: {best_baud}/{self.initial_baudrate}{RESET}")
@@ -263,15 +291,15 @@ class STM32BL:
         - otherwise picks best baud >= `success_threshold`
         """
 
-        orig_cmd_attempts = self.attempts_cmd
         orig_baud = self.ser.baudrate
-        self.attempts_cmd = 2
-        self.ser.timeout = 11 * 20 / orig_baud * 30
-        span, step = 0.1, 0.002
-        steps = int(span / step)
-
         if not success_threshold:
             return orig_baud
+
+        orig_cmd_attempts = self.attempts_cmd
+        self.attempts_cmd = 2
+        self.ser.timeout = max(11 * 20 / orig_baud * 30, 0.1)
+        span, step = 0.1, 0.002
+        steps = int(span / step)
 
         # Build baud list
         baud_candidates = [orig_baud] * 10  # Try initial baud more times
@@ -324,11 +352,14 @@ class STM32BL:
                 log.warning(f"no 100% baud found, using {best_baud} ({best_rate:.1%} success)")
                 return best_baud
 
+            self.baudrate = self.ser.baudrate = orig_baud
             raise RuntimeError("baudrate autodetection failed")
         finally:
             self.attempts_cmd = orig_cmd_attempts
+            if not best_baud:
+                self.baudrate = self.ser.baudrate = orig_baud
             self.ser.reset_input()
-            self.ser.timeout = (11 * 256 / self.baudrate) * 1.3  # Timeout to read one mem page based on new baudrate
+            self.ser.timeout = max((11 * 256 / self.baudrate) * 1.3, 0.1)  # Timeout to read one mem page based on new baudrate
             time.sleep(0.1)
 
             if best_rate:
@@ -351,12 +382,12 @@ class STM32BL:
         if len(cmds) != expected_len:
             return set()
 
-        self._read_ack()
-        return {f"0x{b:02X}" for b in cmds}
+        if not self._read_ack():
+            return set()
+        # First byte is bootloader version; remaining bytes are supported command codes
+        return {f"0x{b:02X}" for b in cmds[1:]}
 
     def get_pid(self):
-        pid = bytes()
-
         if not self.cmd(self.COMMAND_SET["get_id"]):
             return str()
 
@@ -368,10 +399,13 @@ class STM32BL:
         if len(pid) != pid_len[0] + 1:
             return str()
 
-        self._read_ack()
-        return hex(int.from_bytes(pid))
+        if not self._read_ack():
+            return str()
+        return hex(int.from_bytes(pid, "big"))
 
     def read_mem(self, addr, size):
+        if not (1 <= size <= 256):
+            raise ValueError(f"read_mem size must be 1..256, got {size}")
         if not self.cmd(self.COMMAND_SET["read_memory"]):
             return bytes()
 
@@ -386,6 +420,9 @@ class STM32BL:
         return self.ser.recv_data(size)
 
     def write_mem(self, addr: int, data: bytes):
+        data_len = len(data)
+        if not (1 <= data_len <= 256):
+            raise ValueError(f"write_mem data length must be 1..256, got {data_len}")
         if not self.cmd(self.COMMAND_SET["write_memory"]):
             return False
 
@@ -394,13 +431,13 @@ class STM32BL:
         if not self._read_ack():
             return False
 
-        data_len = len(data)
-        self.ser.send_data(bytes([data_len - 1]))
-        self.ser.send_data(bytes(data))
-        self.ser.send_data(bytes([self.__checksum(bytes([data_len - 1]) + data)]))
+        payload = bytes([data_len - 1]) + bytes(data)
+        self.ser.send_data(payload + bytes([self.__checksum(payload)]))
         return self._read_ack()
 
     def erase_sector(self, sector: int):
+        if not (0 <= sector < len(self.FLASH_SECTORS)):
+            raise ValueError(f"invalid sector index {sector}, expected 0..{len(self.FLASH_SECTORS) - 1}")
         if not self.cmd(self.COMMAND_SET["extended_erase"]):
             return False
 
@@ -428,7 +465,7 @@ class STM32BL:
             if self._read_ack():
                 return True
             else:
-                log.warning(f"target ID{self.__target_id}: command {hex(cmd)} failed ({attempt + 1}/3) ")
+                log.warning(f"target ID{self.__target_id}: command {hex(cmd)} failed ({attempt + 1}/{self.attempts_cmd})")
                 continue
         log.error(f"target ID{self.__target_id}: command {hex(cmd)} NACK")
         return False
@@ -439,14 +476,17 @@ class STM32BL:
         or timeout expires.
 
         Returns:
-            bytes: first received byte, or b'' if timeout or error
+            bool: True if any response byte was received, False on timeout or error
         """
         end = time.monotonic() + timeout
         if verbose:
             log.warning(f"target ID{self.__target_id}: resync requested")
 
+        if not self.ser:
+            return False
+
         try:
-            if not self.ser or not self.ser.is_open:
+            if not self.ser.is_open:
                 raise serial.SerialException(f"target ID{self.__target_id}: serial port not open during probe_bootloader")
 
             while time.monotonic() < end:
