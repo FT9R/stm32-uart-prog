@@ -188,12 +188,28 @@
     /* workbench */
     #wb {
       display: grid;
-      grid-template-columns: 48px 340px 1fr;
+      grid-template-columns: 48px var(--sw, 340px) 6px minmax(0, 1fr);
       min-height: 0
     }
 
     #wb.nosb {
       grid-template-columns: 48px 1fr
+    }
+
+    #sgut {
+      cursor: col-resize;
+      background: var(--border);
+      touch-action: none
+    }
+
+    #sgut:hover,
+    #sgut:focus-visible {
+      background: var(--focus)
+    }
+
+    body.resizing-side {
+      cursor: col-resize;
+      user-select: none
     }
 
     #act {
@@ -237,6 +253,10 @@
     }
 
     #wb.nosb #side {
+      display: none
+    }
+
+    #wb.nosb #sgut {
       display: none
     }
 
@@ -345,6 +365,19 @@
 
     .row>button {
       flex: none
+    }
+
+    .button-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr))
+    }
+
+    .button-row>.btn {
+      width: 100%;
+      min-width: 0;
+      height: auto;
+      min-height: 26px;
+      white-space: normal
     }
 
     .btn {
@@ -532,11 +565,13 @@
     .page {
       display: none;
       gap: 16px;
-      max-width: 1100px
+      max-width: 1100px;
+      min-width: 0
     }
 
     .page.on {
-      display: grid
+      display: grid;
+      grid-template-columns: minmax(0, 1fr)
     }
 
     h2 {
@@ -639,16 +674,40 @@
     }
 
     /* flash map */
+    .map-scroll,
+    .table-scroll {
+      min-width: 0;
+      max-width: 100%;
+      width: 100%;
+      overflow-x: auto
+    }
+
+    #ovBody {
+      grid-template-columns: minmax(0, 1fr);
+      min-width: 0;
+      width: 100%
+    }
+
+    #ovBody>div {
+      min-width: 0
+    }
+
+    #prMapW {
+      min-width: 0
+    }
+
     .map {
       display: flex;
       gap: 2px;
-      height: 56px
+      height: 56px;
+      width: max-content;
+      min-width: 100%
     }
 
     .seg {
       position: relative;
       background: var(--track);
-      min-width: 14px;
+      min-width: 28px;
       border-radius: 2px;
       overflow: hidden;
       cursor: default
@@ -721,11 +780,37 @@
       width: 100%
     }
 
+    #stab {
+      width: max-content
+    }
+
+    #sumW {
+      width: fit-content;
+      max-width: 100%
+    }
+
+    #sum {
+      width: max-content;
+      min-width: 220px;
+      max-width: 100%
+    }
+
+    #sum td {
+      text-align: center
+    }
+
+    #sumDuration {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--dim)
+    }
+
     th {
       font-size: 11px;
       text-transform: uppercase;
       color: var(--dim);
-      text-align: left;
+      text-align: center;
+      vertical-align: middle;
       font-weight: 600;
       padding: 4px 8px;
       border-bottom: 1px solid var(--border)
@@ -740,8 +825,7 @@
       background: var(--hover)
     }
 
-    td.r,
-    th.r {
+    td.r {
       text-align: right
     }
 
@@ -1100,6 +1184,10 @@
         border: 0
       }
 
+      #sgut {
+        display: none
+      }
+
       #ed {
         display: block
       }
@@ -1248,7 +1336,7 @@
       <details>
         <summary>Settings</summary>
         <div class="body">
-          <div class="row">
+          <div class="row button-row">
             <button class="btn sec" id="exp">Export JSON</button>
             <button class="btn sec" id="imp">Import JSON</button>
             <button class="btn sec" id="rst">Reset</button>
@@ -1260,11 +1348,11 @@
 
       <div class="body" style="border-top:1px solid var(--border)">
         <div class="err" id="cerr"></div>
-        <div class="row">
+        <div class="row button-row">
           <button class="btn" id="go">&#9654; Start programming</button>
           <button class="btn sec" id="check">Check firmware</button>
         </div>
-        <div class="row">
+        <div class="row button-row">
           <button class="btn sec" id="dump">Dump flash</button>
           <button class="btn danger" id="stop" disabled>Abort</button>
         </div>
@@ -1273,6 +1361,8 @@
       </div>
     </aside>
 
+    <div id="sgut" role="separator" aria-label="Resize settings sidebar" aria-orientation="vertical" aria-valuemin="220"
+      aria-valuemax="600" aria-valuenow="340" tabindex="0"></div>
     <main id="ed">
       <div id="tabs">
         <button data-p="ov" class="on">Overview</button>
@@ -1289,7 +1379,9 @@
             </div>
             <div id="mapW">
               <h2>Flash map</h2>
-              <div class="map" id="map"></div>
+              <div class="map-scroll">
+                <div class="map" id="map"></div>
+              </div>
               <div class="legend" style="margin-top:6px">
                 <span><i style="background:var(--btn)"></i>hex data</span><span><i
                     style="outline:1px dashed var(--warn);outline-offset:-1px"></i>pre-erase</span>
@@ -1300,7 +1392,9 @@
             </div>
             <div id="stabW">
               <h2>Erase units</h2>
-              <table id="stab"></table>
+              <div class="table-scroll">
+                <table id="stab"></table>
+              </div>
             </div>
             <div class="empty" id="secNote" style="display:none">Flash layout is resolved from the target's product ID
               once connected. Pick a device to preview sectors here.</div>
@@ -1331,11 +1425,14 @@
           </div>
           <div id="prMapW" style="display:none">
             <h2>Current target &middot; flash sectors</h2>
-            <div class="map" id="map2"></div>
+            <div class="map-scroll">
+              <div class="map" id="map2"></div>
+            </div>
           </div>
           <div id="sumW" style="display:none">
             <h2>Summary</h2>
             <table id="sum"></table>
+            <div id="sumDuration"></div>
             <div class="row" style="margin-top:8px;justify-content:flex-start">
               <button class="btn sec" id="dlsum">Download report</button>
             </div>
@@ -1504,6 +1601,7 @@
     let meta = null, info = null, ports = [], files = [], formInvalid = false, programInvalid = false, checkInvalid = false;
     const R = { wspd: null, paused: 0, pauseAt: 0, skew: 0, t1: null, eta: null, etaAt: 0, etaWorkAt: null, etaWorkSec: 0, etaWorkChunks: 0, etaSetupSec: null, etaSetupSamples: 0, etaResetSec: null, etaResetSamples: 0, etaResetAt: null, etaResetPending: false, etaTargetAt: null, etaTargetSetupRecorded: false, state: "idle", done: 0, total: 0, t0: 0, targets: {}, order: [], sectors: {}, cur: null, stage: {}, sub: null, summary: null, cfg: null };
     const lines = [];
+    let activeSector = null, lastAutoScrolledSector = null;
 
     /* ---------- api ---------- */
     async function api(path, opt = {}) {
@@ -1523,6 +1621,47 @@
     const togSide = () => { $("#wb").classList.toggle("nosb"); $("#bSide").classList.toggle("on") };
     const togPanel = () => { $("#ed").classList.toggle("nopanel"); $("#bPanel").classList.toggle("on") };
     $("#bSide").onclick = togSide; $("#bPanel").onclick = togPanel;
+    const wb = $("#wb"), sideSplitter = $("#sgut");
+    const sidebarWidth = () => Number.parseFloat(wb.style.getPropertyValue("--sw")) || 340;
+    function setSidebarWidth(width, persist = false) {
+      const available = wb.clientWidth - 48 - 6 - 240;
+      const max = Math.max(220, Math.min(600, available));
+      const value = Math.round(Math.max(220, Math.min(max, width)));
+      wb.style.setProperty("--sw", `${value}px`);
+      sideSplitter.setAttribute("aria-valuenow", String(value));
+      sideSplitter.setAttribute("aria-valuemax", String(max));
+      if (persist) store.set("sidebarWidth", String(value));
+      return value;
+    }
+    const savedSidebarWidth = Number(store.get("sidebarWidth"));
+    if (savedSidebarWidth > 0) setSidebarWidth(savedSidebarWidth);
+    sideSplitter.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || wb.classList.contains("nosb")) return;
+      e.preventDefault();
+      document.body.classList.add("resizing-side");
+      const move = ev => setSidebarWidth(ev.clientX - wb.getBoundingClientRect().left - 51);
+      const stop = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", stop);
+        removeEventListener("pointercancel", stop);
+        document.body.classList.remove("resizing-side");
+        store.set("sidebarWidth", String(sidebarWidth()));
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", stop, { once: true });
+      addEventListener("pointercancel", stop, { once: true });
+    });
+    sideSplitter.addEventListener("keydown", e => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      setSidebarWidth(sidebarWidth() + (e.key === "ArrowRight" ? 16 : -16), true);
+    });
+    addEventListener("resize", () => {
+      if (!wb.classList.contains("nosb")) {
+        const preferred = Number(store.get("sidebarWidth"));
+        setSidebarWidth(preferred > 0 ? preferred : sidebarWidth());
+      }
+    });
     addEventListener("keydown", e => {
       if (e.ctrlKey && e.key === "b") { e.preventDefault(); togSide() }
       if (e.ctrlKey && e.key === "j") { e.preventDefault(); togPanel() }
@@ -1532,7 +1671,7 @@
       e.preventDefault(); const mv = ev => $("#ed").style.setProperty("--ph", Math.max(80, innerHeight - ev.clientY - 22) + "px");
       const up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up) }; addEventListener("mousemove", mv); addEventListener("mouseup", up)
     };
-    function tab(p) { $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.p === p)); $$(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)) }
+    function tab(p) { $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.p === p)); $$(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); if (p === "pr") renderSectors() }
     $$("#tabs button").forEach(b => b.onclick = () => tab(b.dataset.p));
 
     /* ---------- config form ---------- */
@@ -1562,7 +1701,10 @@
       $("#id_address").classList.toggle("bad", !!idText && !idAddressOk);
       $("#id_width").classList.toggle("bad", !!idText && !idWidthOk);
       $("#id_endian").classList.toggle("bad", !!idText && !idEndianOk);
-      const chips = $("#tchips"); chips.innerHTML = t && t.length ? (t.length > 60 ? t.slice(0, 60).map(x => `<span class="chip">${x}</span>`).join("") + `<span class="chip">+${t.length - 60}</span>` : t.map(x => `<span class="chip">${x}</span>`).join("")) : "";
+      const chips = $("#tchips"), targetRanges = t ? compactRanges(t) : [];
+      chips.innerHTML = targetRanges.length > 60
+        ? targetRanges.slice(0, 60).map(x => `<span class="chip">${x}</span>`).join("") + `<span class="chip">+${targetRanges.length - 60}</span>`
+        : targetRanges.map(x => `<span class="chip">${x}</span>`).join("");
       const b = parseInt($("#baudrate").value, 10);
       $("#bwarn").textContent = meta && b && !meta.baudrates.includes(b) ? "not a standard rate" : ""; $("#bwarn").style.color = "var(--warn)";
       $("#tv").textContent = +cfg.tune_threshold ? (+cfg.tune_threshold).toFixed(2) : "off";
@@ -1623,7 +1765,17 @@
     /* ---------- firmware info ---------- */
     async function loadStat() {
       if (!cfg.file) { info = null; renderInfo(); return }
-      try { info = await post("/api/stat", { file: cfg.file, flash_size: cfg.flash_size, crc_range: cfg.crc_range }); $("#ovEmpty").classList.remove("err") }
+      try {
+        info = await post("/api/stat", {
+          file: cfg.file,
+          flash_size: cfg.flash_size,
+          crc_range: cfg.crc_range,
+          device: cfg.device,
+          dev_base: cfg.dev_base,
+          dev_layout: cfg.dev_layout
+        });
+        $("#ovEmpty").classList.remove("err")
+      }
       catch (e) { info = null; $("#ovEmpty").textContent = "Cannot read firmware: " + e.message; $("#ovEmpty").classList.add("err") }
       renderInfo();
     }
@@ -1643,17 +1795,40 @@
       $("#ccopy").onclick = e => { e.preventDefault(); navigator.clipboard && navigator.clipboard.writeText(hex(i.crc32)); toast("CRC32 copied", 1) };
       renderSectors();
     }
-    function compact(a) { const o = []; for (let i = 0; i < a.length;) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; o.push(j > i ? a[i] + "-" + a[j] : "" + a[i]); i = j + 1 } return o.join(", ") }
+    function compactRanges(a) { const out = []; for (let i = 0; i < a.length;) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; out.push(j > i ? a[i] + "-" + a[j] : "" + a[i]); i = j + 1 } return out }
+    function compact(a) { return compactRanges(a).join(", ") }
     function secState(idx) { const s = R.sectors[idx]; return s ? s.state : "" }
+    $$(".map-scroll, .table-scroll").forEach(el => {
+      el.addEventListener("wheel", e => {
+        if (el.scrollWidth <= el.clientWidth) return;
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const next = Math.max(0, Math.min(el.scrollLeft + delta, el.scrollWidth - el.clientWidth));
+        if (next !== el.scrollLeft) {
+          el.scrollLeft = next;
+          e.preventDefault();
+        }
+      }, { passive: false });
+    });
     function renderSectors() {
       const secs = (info && info.sectors) || [];
       $("#secNote").style.display = secs.length ? "none" : ""; $("#stabW").style.display = secs.length ? "" : "none"; if (!secs.length) { $("#map").innerHTML = $("#map2").innerHTML = ""; return }
       const tot = secs.reduce((a, s) => a + s.size, 0);
       const mk = () => secs.map(s => {
         const st = secState(s.index), pct = s.size ? s.fill / s.size * 100 : 0;
-        return `<div class="seg ${R.erase && R.erase.has(s.index) ? "er" : ""} ${st}" style="flex:${Math.max(s.size / tot * 100, 3)} 1 0" title="Sector ${s.index} · ${hex(s.start)} · ${kb(s.size)}\nused ${s.fill} B (${pct.toFixed(1)}%)${st ? "\n" + st : ""}"><span class="t">${s.index}</span><span class="f" style="height:${st === "verified" || st === "writing" || st === "erasing" ? 100 : pct}%"></span></div>`
+        return `<div class="seg ${R.erase && R.erase.has(s.index) ? "er" : ""} ${st}" data-sector="${s.index}" style="flex:${Math.max(s.size / tot * 100, 3)} 1 0" title="Sector ${s.index} · ${hex(s.start)} · ${kb(s.size)}\nused ${s.fill} B (${pct.toFixed(1)}%)${st ? "\n" + st : ""}"><span class="t">${s.index}</span><span class="f" style="height:${st === "verified" || st === "writing" || st === "erasing" ? 100 : pct}%"></span></div>`
       }).join("");
       $("#map").innerHTML = mk(); $("#map2").innerHTML = mk();
+      if (R.state === "running" && R.stage[R.cur] === "Programming" && activeSector !== null && activeSector !== lastAutoScrolledSector) {
+        const scroller = $("#map2").parentElement, segment = $("#map2").querySelector(`[data-sector="${activeSector}"]`);
+        if (segment && scroller.clientWidth > 0) {
+          const left = segment.getBoundingClientRect().left - scroller.getBoundingClientRect().left + scroller.scrollLeft;
+          if (left < scroller.scrollLeft) scroller.scrollLeft = left;
+          else if (left + segment.offsetWidth > scroller.scrollLeft + scroller.clientWidth) {
+            scroller.scrollLeft = left + segment.offsetWidth - scroller.clientWidth;
+          }
+          lastAutoScrolledSector = activeSector;
+        }
+      }
       $("#stab").innerHTML = `<tr><th>#</th><th>Address</th><th class="r">Size</th><th class="r">Used</th><th class="r">Fill</th><th>Plan</th><th>Live</th></tr>` + secs.map(s => {
         const er = R.erase && R.erase.has(s.index), st = secState(s.index), pct = s.fill / s.size * 100;
         const cls = { verified: "ok", failed: "err", erasing: "warn", writing: "warn", retry: "warn", erased: "ok" }[st] || "";
@@ -1686,7 +1861,7 @@
     $("#lsave").onclick = () => dl("stm32-programming.log", logText());
 
     /* ---------- run state ---------- */
-    function resetRun(c) { Object.assign(R, { wspd: null, paused: 0, pauseAt: 0, t1: null, eta: null, etaAt: 0, etaWorkAt: null, etaWorkSec: 0, etaWorkChunks: 0, etaSetupSec: null, etaSetupSamples: 0, etaResetSec: null, etaResetSamples: 0, etaResetAt: null, etaResetPending: false, etaTargetAt: null, etaTargetSetupRecorded: false, done: 0, total: 0, t0: 0, targets: {}, order: [], sectors: {}, cur: null, stage: {}, sub: null, summary: null, cfg: c }); lines.length = 0; $("#con").innerHTML = ""; $("#sumW").style.display = "none" }
+    function resetRun(c) { activeSector = lastAutoScrolledSector = null; Object.assign(R, { wspd: null, paused: 0, pauseAt: 0, t1: null, eta: null, etaAt: 0, etaWorkAt: null, etaWorkSec: 0, etaWorkChunks: 0, etaSetupSec: null, etaSetupSamples: 0, etaResetSec: null, etaResetSamples: 0, etaResetAt: null, etaResetPending: false, etaTargetAt: null, etaTargetSetupRecorded: false, done: 0, total: 0, t0: 0, targets: {}, order: [], sectors: {}, cur: null, stage: {}, sub: null, summary: null, cfg: c }); lines.length = 0; $("#con").innerHTML = ""; $("#sumW").style.display = "none" }
     function activeAt(ts) { const start = R.t0 || R.t1; return start ? Math.max(0, ts - start - R.paused - (R.pauseAt ? ts - R.pauseAt : 0)) : 0 }
     function updateEta(ts) {
       const active = activeAt(ts), remaining = R.total - R.done;
@@ -1754,7 +1929,10 @@
           }
           R.stage[e.id] = e.text; R.cur = e.id;
           if (R.order.length > 1 && e.text === "Finalizing target") R.etaResetPending = true;
-          if (e.text === "Probing bootloader") R.sectors = {};
+          if (e.text === "Probing bootloader") {
+            R.sectors = {};
+            activeSector = lastAutoScrolledSector = null;
+          }
           updateEta(e.ts);
           break
         }
@@ -1769,7 +1947,10 @@
           updateEta(e.ts);
           break
         }
-        case "sector": R.sectors[e.sector] = { state: e.state, done: e.done, total: e.total }; break;
+        case "sector":
+          R.sectors[e.sector] = { state: e.state, done: e.done, total: e.total };
+          activeSector = e.sector;
+          break;
         case "prompt": $("#dtext").textContent = e.text; $("#modal").dataset.pid = e.pid; $("#modal").classList.add("on"); $("#dyes").focus(); break;
         case "prompt_done": if ($("#modal").dataset.pid === e.pid) $("#modal").classList.remove("on"); break;
         case "summary": R.summary = e; R.t1 = null; break;
@@ -1814,7 +1995,8 @@
       $("#prMapW").style.display = R.order.length ? "" : "none"; renderSectors();
       if (R.summary) {
         $("#sumW").style.display = ""; const rows = Object.entries(R.summary.statuses);
-        $("#sum").innerHTML = `<tr><th>Device ID</th><th>Result</th></tr>` + rows.map(([id, s]) => `<tr><td class="mono">${id}</td><td><span class="tag ${s === "Success" ? "ok" : s === "Warning" || s === "Aborted" ? "warn" : s === "Fail" ? "err" : ""}">${s === "Undefined" ? "skipped" : s.toLowerCase()}</span></td></tr>`).join("") + `<tr><td>Duration</td><td class="mono">${R.summary.duration || "–"}</td></tr>`
+        $("#sum").innerHTML = `<tr><th>Device ID</th><th>Result</th></tr>` + rows.map(([id, s]) => `<tr><td class="mono">${id}</td><td><span class="tag ${s === "Success" ? "ok" : s === "Warning" || s === "Aborted" ? "warn" : s === "Fail" ? "err" : ""}">${s === "Undefined" ? "skipped" : s.toLowerCase()}</span></td></tr>`).join("");
+        $("#sumDuration").textContent = `Duration: ${R.summary.duration || "–"}`;
       }
       $("#stPort").textContent = R.cfg ? "⇄ " + R.cfg.port : ""; $("#stBaud").textContent = R.cfg ? R.cfg.baudrate + " baud" : "";
       const vals = Object.values(R.targets), ok = vals.filter(t => t.status === "Success").length, bad = vals.filter(t => t.status === "Fail").length;
