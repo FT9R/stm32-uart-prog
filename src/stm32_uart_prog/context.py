@@ -3,7 +3,6 @@
 import struct
 import time
 
-from .loggers import log
 from .serial_port import SerialPort, serial
 
 
@@ -53,7 +52,10 @@ def _send_context_frame(sp: SerialPort, dev_id: int, command: int, repeat: int =
             sp.send_data(frame)
             time.sleep(delay)
     except serial.SerialException as se:
-        log.exception(f"serial error sending context command: {se}")
+        if SerialPort.on_event:
+            SerialPort.on_event("error", f"Serial error sending context command: {se}")
+        else:
+            print(f"Serial error sending context command: {se}")
         sp.reconnect(se)
         raise
     finally:
@@ -69,14 +71,21 @@ def pre(sp: SerialPort, dev_id: int) -> None:
         raise ValueError(f"invalid device ID: {dev_id}, must be 0-65535")
 
     time.sleep(7)
-    log.info("sending mute command")
+    if SerialPort.on_event:
+        SerialPort.on_event("info", "Sending mute command")
+    else:
+        print("Sending mute command")
     _send_context_frame(sp, 0xFFFF, 0xDA, repeat=5, delay=0.5)
 
     time.sleep(0.5)
-    log.info(f"target ID{dev_id}: sending enter bootloader command")
+    if SerialPort.on_event:
+        SerialPort.on_event("info", f"Target ID{dev_id}: sending enter bootloader command")
+    else:
+        print(f"Target ID{dev_id}: sending enter bootloader command")
     _send_context_frame(sp, dev_id, 0xDF, repeat=5, delay=0.2)
     time.sleep(7)
 
 
 def post(sp: SerialPort, dev_id: int) -> None:
-    """Reserved for context-specific cleanup after target programming."""
+    """Run context-specific actions after target programming."""
+    pass

@@ -4,12 +4,33 @@ import os
 import struct
 import time
 
-from intelhex import IntelHex, IntelHexError
-from tqdm import tqdm
+from intelhex import IntelHex
 
-from .colors import *
-from .loggers import log
+from .devices import Device
+from .job import Reporter
 from .serial_port import SerialPort, serial
+
+_STM32_CRC_POLY = 0x04C11DB7
+
+
+def _stm32_crc_table() -> tuple[int, ...]:
+    table = []
+    for value in range(256):
+        crc = value << 24
+        for _ in range(8):
+            crc = (crc << 1) ^ _STM32_CRC_POLY if crc & 0x80000000 else crc << 1
+        table.append(crc & 0xFFFFFFFF)
+    return tuple(table)
+
+
+_STM32_CRC_TABLE = _stm32_crc_table()
+
+
+def _console(level: str, text: str) -> None:
+    if SerialPort.on_event:
+        SerialPort.on_event(level, text)
+    else:
+        print(text)
 
 
 class STM32BL:
@@ -17,31 +38,16 @@ class STM32BL:
     attempts_cmd = 1
     start_address = 0
     initial_baudrate = 57600
-    failed_once = False
     __target_id = 0
 
     ACTIVATE = 0x7F
     ACK = 0x79
     NACK = 0x1F
     CHUNK = 256
-    SUPPORTED_DEVICE_ID = [0x0413]
     BAUDRATES = [19200, 38400, 56000, 57600, 74880, 76800, 115200, 230400]
 
-    SECTOR_ERASE_TIME_MAX = float(4 + 1)  # [sec]
-    FLASH_SECTORS = [
-        (0x08000000, 16 * 1024),
-        (0x08004000, 16 * 1024),
-        (0x08008000, 16 * 1024),
-        (0x0800C000, 16 * 1024),
-        (0x08010000, 64 * 1024),
-        (0x08020000, 128 * 1024),
-        (0x08040000, 128 * 1024),
-        (0x08060000, 128 * 1024),
-        (0x08080000, 128 * 1024),
-        (0x080A0000, 128 * 1024),
-        (0x080C0000, 128 * 1024),
-        (0x080E0000, 128 * 1024),
-    ]
+    ERASE_LEGACY = 0x43
+    ERASE_EXT = 0x44
 
     COMMAND_SET = {
         "get": 0x00,
@@ -50,8 +56,7 @@ class STM32BL:
         "read_memory": 0x11,
         "go": 0x21,
         "write_memory": 0x31,
-        # "erase": 0x43,
-        "extended_erase": 0x44,
+        # erase (0x43) / extended erase (0x44): chosen at runtime from the GET response
         # "special": 0x50,
         # "extended_special": 0x51,
         # "write_protect": 0x63,
@@ -62,13 +67,14 @@ class STM32BL:
     }
     COMMAND_REQUIRED = {f"0x{b:02X}" for b in COMMAND_SET.values()}
 
-    def __init__(self, hexfile: str = "", flash_size: int = 0, crc_range: dict[str, int | None] | None = None):
+    def __init__(self, hexfile: str = "", flash_size: int = 0, crc_range: dict[str, int | None] | None = None, device: Device | None = None):
         if not os.path.isfile(hexfile):
             raise RuntimeError(f"hexfile '{hexfile}' not found")
         if not hexfile.lower().endswith(".hex"):
             raise RuntimeError("only .hex files are supported")
 
         self.baudrate = self.initial_baudrate
+        self.failed_once = False
         self.ih = IntelHex(hexfile)
         self.ih.padding = 0xFF
         self.data = self.ih.tobinarray()
@@ -84,19 +90,12 @@ class STM32BL:
         self.min_addr: int = min_addr
         self.max_addr: int = max_addr
 
-        flash_start = self.FLASH_SECTORS[0][0]
-        flash_end = self.FLASH_SECTORS[-1][0] + self.FLASH_SECTORS[-1][1] - 1
-        if self.min_addr < flash_start or self.max_addr > flash_end:
-            raise RuntimeError("hexfile content is out of target's ROM boundaries")
-
-        segments = self.ih.segments() or [(self.min_addr, self.max_addr + 1)]
-        self.used_sectors = [
-            i
-            for i, (s_start, s_size) in enumerate(self.FLASH_SECTORS)
-            if any(seg_start < s_start + s_size and seg_end > s_start for seg_start, seg_end in segments)
-        ]
-        if not self.used_sectors:
-            raise ValueError("hexfile doesn't map to any flash sectors")
+        self.segments = self.ih.segments() or [(self.min_addr, self.max_addr + 1)]
+        self.dev: Device | None = None
+        self.units: list[tuple[int, int]] = []
+        self.used_sectors: list[int] = []
+        self.erase_ext = True
+        self.flash_size = flash_size
 
         # CRC range resolution
         crc_range = crc_range or {}
@@ -126,20 +125,82 @@ class STM32BL:
 
         self.crc32 = self.__stm32_crc32(sub_data)
 
-        # Print
-        eip = self.ih.start_addr.get("EIP", 0) if self.ih.start_addr else 0
-        usage = f"{self.data_len / flash_size * 100:.2f}%" if flash_size else "n/a"
-        print(f"Firmware    : {MAGENTA}{hexfile}{RESET}")
-        print(f"EIP         : {CYAN}0x{eip:08X}{RESET}")
-        print(f"Start       : {CYAN}0x{self.min_addr:08X}{RESET}")
-        print(f"End         : {CYAN}0x{self.max_addr:08X}{RESET}")
-        print(f"Flash used  : {CYAN}{usage}{RESET} - {CYAN}{self.data_len}{RESET} bytes ({self.data_len / 1024:.2f} KB)")
-        print(f"CRC Range   : {CYAN}0x{calc_start:08X} - 0x{calc_end:08X}{RESET} ({expected_bytes // 4} words)")
-        print(f"CRC32       : {CYAN}0x{self.crc32:08X}{RESET}")
+        self._crc = (calc_start, calc_end, expected_bytes)
+        self._file = os.path.basename(hexfile)
+        self.info = self._info()
+        if device:
+            self.set_device(device, flash_size)
 
-        log.info(f"firmware: {hexfile} ({self.data_len} bytes)")
-        log.info(f"used sectors: {self.used_sectors}")
-        log.info(f"CRC32: 0x{self.crc32:08X}")
+    def _info(self) -> dict:
+        used = set(self.used_sectors)
+        calc_start, calc_end, expected_bytes = self._crc
+        return {
+            "file": self._file,
+            "eip": self.ih.start_addr.get("EIP", 0) if self.ih.start_addr else 0,
+            "start": self.min_addr,
+            "end": self.max_addr,
+            "bytes": self.data_len,
+            "payload": sum(e - s for s, e in self.segments),
+            "flash_size": self.flash_size,
+            "device": self.dev.name if self.dev else None,
+            "pid": f"0x{self.dev.pid:04X}" if self.dev and self.dev.pid is not None else None,
+            "crc_start": calc_start,
+            "crc_end": calc_end,
+            "crc_words": expected_bytes // 4,
+            "crc32": self.crc32,
+            "segments": len(self.segments),
+            "sectors": [
+                {
+                    "index": i,
+                    "start": s0,
+                    "size": sz,
+                    "used": i in used,
+                    "fill": sum(max(0, min(e, s0 + sz) - max(s, s0)) for s, e in self.segments),
+                }
+                for i, (s0, sz) in enumerate(self.units)
+            ],
+        }
+
+    def set_device(self, dev: Device, flash_size: int = 0):
+        """Resolve the erase-unit layout for `dev` and map the hex onto it."""
+        units = dev.layout(flash_size)
+        if not units:
+            raise ValueError(f"{dev.name}: empty flash layout (flash size {flash_size})")
+        if any(sz % self.CHUNK for _, sz in units):
+            raise ValueError(f"{dev.name}: erase units must be multiples of {self.CHUNK} bytes")
+        start, end = units[0][0], units[-1][0] + units[-1][1]
+        if self.min_addr < start or self.max_addr >= end:
+            raise RuntimeError(
+                f"hexfile content 0x{self.min_addr:08X}-0x{self.max_addr:08X} is out of {dev.name} flash "
+                f"0x{start:08X}-0x{end - 1:08X} ({(end - start) // 1024} KB)"
+            )
+        used = [i for i, (u0, uz) in enumerate(units) if any(a < u0 + uz and b > u0 for a, b in self.segments)]
+        if not used:
+            raise ValueError("hexfile doesn't map to any flash sectors")
+        self.dev, self.units, self.used_sectors = dev, units, used
+        self.flash_size = flash_size or dev.total
+        self.info = self._info()
+
+    def read_value(self, addr: int, size: int, byteorder: str = "little") -> int | None:
+        """Read an 8/16/32-bit value via aligned 32-bit reads."""
+        if size not in (1, 2, 4):
+            raise ValueError(f"value size must be 1, 2, or 4 bytes, got {size}")
+        if byteorder not in ("little", "big"):
+            raise ValueError(f"byteorder must be 'little' or 'big', got {byteorder!r}")
+        if addr < 0 or addr > 0xFFFFFFFF or addr + size > 0x100000000:
+            raise ValueError(f"address range 0x{addr:X}-0x{addr + size - 1:X} is outside 32-bit memory")
+
+        start = addr & ~3
+        end = (addr + size + 3) & ~3
+        data = self.read_mem(start, end - start)
+        if len(data) != end - start:
+            return None
+        offset = addr - start
+        return int.from_bytes(data[offset : offset + size], byteorder)
+
+    def read_halfword(self, addr: int) -> int | None:
+        """Read a 16-bit little-endian value (e.g. the flash-size register)."""
+        return self.read_value(addr, 2, "little")
 
     def get_chunk(self, addr: int, size: int | None = None) -> bytes:
         """Return a memory window [addr, addr + size) padded with 0xFF outside [min_addr, max_addr]."""
@@ -158,7 +219,6 @@ class STM32BL:
 
     def __stm32_crc32(self, data, timeout: float = 30.0) -> int:
         """Calculates the standard STM32 hardware CRC32 over 32-bit words."""
-        POLY = 0x04C11DB7
         crc = 0xFFFFFFFF
 
         if isinstance(data, array.array):
@@ -174,12 +234,8 @@ class STM32BL:
                 raise TimeoutError(f"CRC32 calculation timed out after {timeout}s ({i} of {len(data_len)} bytes processed)\nWrong CRC range?")
             word = int.from_bytes(data_len[i : i + 4], "little")
             crc ^= word
-            for _ in range(32):
-                if crc & 0x80000000:
-                    crc = (crc << 1) ^ POLY
-                else:
-                    crc <<= 1
-                crc &= 0xFFFFFFFF
+            for _ in range(4):
+                crc = ((crc << 8) & 0xFFFFFFFF) ^ _STM32_CRC_TABLE[(crc >> 24) & 0xFF]
         return crc
 
     def _read_ack(self, timeout: float = 0):
@@ -191,7 +247,7 @@ class STM32BL:
             return False
         return True
 
-    def sync(self, sp: SerialPort, total_bar: tqdm, dev_id: int, tune_requests=500, success_threshold=0.0):
+    def sync(self, sp: SerialPort, total_bar: Reporter, dev_id: int, tune_requests=500, success_threshold=0.0):
         self.__target_id = dev_id
         span, step = 0.2, 0.005
         steps = int(span / step)
@@ -200,18 +256,17 @@ class STM32BL:
 
         if not success_threshold:
             try:
-                for _ in range(5):
+                for _ in range(10):
                     self.ser.reset_input()
                     self.ser.send_data(self.ACTIVATE.to_bytes())
-                    time.sleep(0.1)
 
-                    if (resp := self.ser.recv_all()) and any(b in {self.ACK, self.NACK} for b in resp):
+                    if (resp := self.ser.recv_data(1)) and resp[0] in {self.ACK, self.NACK}:
                         return True
                 return False
             finally:
                 self.ser.reset_input()
 
-        def sync_rate(baud: int, bar: tqdm) -> float:
+        def sync_rate(baud: int, bar) -> float:
             try:
                 self.ser.baudrate = baud
             except Exception:
@@ -251,10 +306,9 @@ class STM32BL:
         best_baud = None
         best_rate = 0.0
         for baud in baud_candidates:
-            with tqdm(total=tune_requests, desc=f"Sync baud {baud}", leave=False) as bar:
+            with total_bar.sub(f"Sync baud {baud}", tune_requests) as bar:
                 rate = sync_rate(baud, bar)
 
-            log.debug(f"target ID{self.__target_id}: baud={baud}, success_rate={rate:.2f}")
             if rate > best_rate:
                 best_rate = rate
                 best_baud = baud
@@ -279,10 +333,10 @@ class STM32BL:
         self.ser.reset_input()
         total_bar.write(f"Sync at baudrate {best_baud} ({best_rate:.1%})")
         if not math.isclose(best_baud, self.initial_baudrate, rel_tol=0.01):
-            total_bar.write(f"{YELLOW}Baudrate after sync differs from initial: {best_baud}/{self.initial_baudrate}{RESET}")
+            total_bar.write(f"Baudrate after sync differs from initial: {best_baud}/{self.initial_baudrate}", "warn")
         return True
 
-    def baud_tune(self, total_bar: tqdm, tune_requests=500, success_threshold=0.0):
+    def baud_tune(self, total_bar: Reporter, tune_requests=500, success_threshold=0.0):
         """
         Autodetect target baudrate using STM32 GET command.
 
@@ -319,18 +373,11 @@ class STM32BL:
                 try:
                     self.baudrate = self.ser.baudrate = baud
                 except Exception as e:
-                    log.warning(f"failed to set baudrate {baud}: {e}")
+                    _console("warn", f"Failed to set baudrate {baud}: {e}")
                     continue
 
                 response_count = 0
-                with tqdm(
-                    total=tune_requests,
-                    desc=f"Tune baud {baud}",
-                    leave=False,
-                    unit="pass",
-                    dynamic_ncols=True,
-                    position=0,
-                ) as bar:
+                with total_bar.sub(f"Tune baud {baud}", tune_requests) as bar:
                     for _ in range(tune_requests):
                         bar.update(1)
                         cmds = self.get_commands()
@@ -349,7 +396,7 @@ class STM32BL:
 
             if best_baud:
                 self.baudrate = self.ser.baudrate = best_baud
-                log.warning(f"no 100% baud found, using {best_baud} ({best_rate:.1%} success)")
+                _console("warn", f"No 100% baud found, using {best_baud} ({best_rate:.1%} success)")
                 return best_baud
 
             self.baudrate = self.ser.baudrate = orig_baud
@@ -366,7 +413,7 @@ class STM32BL:
                 if self.baudrate != orig_baud:
                     total_bar.write(f"Baudrate tuned to {self.baudrate} ({best_rate:.1%})")
             else:
-                total_bar.write(f"{RED}No baudrate candidate found{RESET}")
+                total_bar.write("No baudrate candidate found", "error")
 
     def get_commands(self) -> set[str]:
         if not self.cmd(self.COMMAND_SET["get"]):
@@ -435,21 +482,32 @@ class STM32BL:
         self.ser.send_data(payload + bytes([self.__checksum(payload)]))
         return self._read_ack()
 
+    def select_erase(self, cmds: set[str]):
+        """Bootloaders implement either Erase (0x43) or Extended Erase (0x44), never both."""
+        if f"0x{self.ERASE_EXT:02X}" in cmds:
+            self.erase_ext = True
+        elif f"0x{self.ERASE_LEGACY:02X}" in cmds:
+            self.erase_ext = False
+        else:
+            raise RuntimeError("bootloader supports neither Erase (0x43) nor Extended Erase (0x44)")
+
     def erase_sector(self, sector: int):
-        if not (0 <= sector < len(self.FLASH_SECTORS)):
-            raise ValueError(f"invalid sector index {sector}, expected 0..{len(self.FLASH_SECTORS) - 1}")
-        if not self.cmd(self.COMMAND_SET["extended_erase"]):
+        """Erase one unit (sector or group of pages)."""
+        if not self.dev or not (0 <= sector < len(self.units)):
+            raise ValueError(f"invalid erase unit {sector}, expected 0..{len(self.units) - 1}")
+        pages = self.dev.pages(sector)
+        if self.erase_ext:
+            payload = (len(pages) - 1).to_bytes(2, "big") + b"".join(p.to_bytes(2, "big") for p in pages)
+            code = self.ERASE_EXT
+        else:
+            if max(pages) > 0xFF:
+                raise RuntimeError(f"page {max(pages)} cannot be addressed with legacy Erase (0x43)")
+            payload = bytes([len(pages) - 1] + pages)
+            code = self.ERASE_LEGACY
+        if not self.cmd(code):
             return False
-
-        # Erase ONE sector
-        payload = bytearray()
-        payload += (0).to_bytes(2, "big")  # N = 0x00 (one sector)
-        payload += sector.to_bytes(2, "big")  # Sector number
-
-        chk = self.__checksum(payload)
-        self.ser.send_data(bytes(payload + bytes([chk])))
-
-        return self._read_ack(self.SECTOR_ERASE_TIME_MAX)
+        self.ser.send_data(payload + bytes([self.__checksum(payload)]))
+        return self._read_ack(2.0 + self.units[sector][1] / 32768)  # 128 KB sector -> 6 s
 
     def start_application(self, addr: int):
         if not self.cmd(self.COMMAND_SET["go"]):
@@ -460,14 +518,12 @@ class STM32BL:
         return self._read_ack()
 
     def cmd(self, cmd: int):
-        for attempt in range(self.attempts_cmd):
+        for _ in range(self.attempts_cmd):
             self.ser.send_data(bytes([cmd, cmd ^ 0xFF]))
             if self._read_ack():
                 return True
             else:
-                log.warning(f"target ID{self.__target_id}: command {hex(cmd)} failed ({attempt + 1}/{self.attempts_cmd})")
                 continue
-        log.error(f"target ID{self.__target_id}: command {hex(cmd)} NACK")
         return False
 
     def probe_bootloader(self, timeout=5.0, interval=0.005, verbose=True):
@@ -480,7 +536,7 @@ class STM32BL:
         """
         end = time.monotonic() + timeout
         if verbose:
-            log.warning(f"target ID{self.__target_id}: resync requested")
+            _console("warn", f"Target ID{self.__target_id}: resync requested")
 
         if not self.ser:
             return False
@@ -497,7 +553,7 @@ class STM32BL:
                     return True
             return False
         except serial.SerialException as se:
-            log.exception(se)
+            _console("error", str(se))
             self.ser.reconnect(se)
             return False
 
@@ -507,10 +563,3 @@ class STM32BL:
         for b in data:
             c ^= b
         return c
-
-    @classmethod
-    def __sector_for_address(cls, addr):
-        for i, (start, size) in enumerate(cls.FLASH_SECTORS):
-            if start <= addr < start + size:
-                return i
-        return None

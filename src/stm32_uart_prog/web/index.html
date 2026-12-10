@@ -1,0 +1,1860 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>STM32 UART Mass Programmer</title>
+  <style>
+    :root {
+      --bg: #1e1e1e;
+      --side: #252526;
+      --act: #333333;
+      --title: #3c3c3c;
+      --status: #007acc;
+      --status-fg: #fff;
+      --border: #3c3c3c;
+      --fg: #cccccc;
+      --dim: #8b8b8b;
+      --input: #3c3c3c;
+      --input-b: #3c3c3c;
+      --hover: #2a2d2e;
+      --sel: #37373d;
+      --btn: #0e639c;
+      --btn-h: #1177bb;
+      --btn2: #3a3d41;
+      --btn2-h: #45494e;
+      --focus: #007fd4;
+      --tab: #2d2d2d;
+      --tab-a: #1e1e1e;
+      --ok: #89d185;
+      --warn: #cca700;
+      --err: #f48771;
+      --info: #75beff;
+      --num: #b5cea8;
+      --str: #ce9178;
+      --kw: #569cd6;
+      --fn: #dcdcaa;
+      --ty: #4ec9b0;
+      --code: #d4d4d4;
+      --shadow: rgba(0, 0, 0, .5);
+      --track: #3c3c3c;
+    }
+
+    :root[data-theme=light] {
+      --bg: #ffffff;
+      --side: #f3f3f3;
+      --act: #2c2c2c;
+      --title: #dddddd;
+      --status: #007acc;
+      --status-fg: #fff;
+      --border: #e5e5e5;
+      --fg: #3b3b3b;
+      --dim: #6e7681;
+      --input: #ffffff;
+      --input-b: #cecece;
+      --hover: #e8e8e8;
+      --sel: #e4e6f1;
+      --btn: #007acc;
+      --btn-h: #0062a3;
+      --btn2: #e6e6e6;
+      --btn2-h: #d4d4d4;
+      --focus: #0090f1;
+      --tab: #ececec;
+      --tab-a: #ffffff;
+      --ok: #388a34;
+      --warn: #bf8803;
+      --err: #cd3131;
+      --info: #0451a5;
+      --num: #098658;
+      --str: #a31515;
+      --kw: #0000ff;
+      --fn: #795e26;
+      --ty: #267f99;
+      --code: #1f1f1f;
+      --shadow: rgba(0, 0, 0, .2);
+      --track: #e0e0e0;
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif;
+      display: grid;
+      grid-template-rows: 30px 1fr 22px;
+      overflow: hidden
+    }
+
+    .mono,
+    code,
+    pre,
+    .console {
+      font-family: "Cascadia Code", Consolas, "SF Mono", "DejaVu Sans Mono", monospace
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit
+    }
+
+    ::selection {
+      background: #264f78;
+      color: #fff
+    }
+
+    ::-webkit-scrollbar {
+      width: 12px;
+      height: 12px
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #79797966;
+      border: 3px solid transparent;
+      background-clip: content-box
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #646464b3;
+      background-clip: content-box;
+      border: 3px solid transparent
+    }
+
+    /* title bar */
+    #title {
+      background: var(--title);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 12px;
+      font-size: 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      overflow: hidden
+    }
+
+    #title b {
+      font-weight: 600
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--dim);
+      display: inline-block;
+      margin-right: 6px
+    }
+
+    .dot.on {
+      background: var(--ok)
+    }
+
+    .dot.off {
+      background: var(--err)
+    }
+
+    .dot.busy {
+      background: var(--info);
+      animation: pulse 1s infinite
+    }
+
+    .dot.wait {
+      background: var(--warn);
+      animation: pulse 1s infinite
+    }
+
+    @keyframes pulse {
+      50% {
+        opacity: .3
+      }
+    }
+
+    #title .sp {
+      flex: 1
+    }
+
+    /* workbench */
+    #wb {
+      display: grid;
+      grid-template-columns: 48px 340px 1fr;
+      min-height: 0
+    }
+
+    #wb.nosb {
+      grid-template-columns: 48px 1fr
+    }
+
+    #act {
+      background: var(--act);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding-top: 4px;
+      gap: 2px
+    }
+
+    #act button {
+      width: 48px;
+      height: 48px;
+      background: none;
+      border: 0;
+      border-left: 2px solid transparent;
+      color: #858585;
+      font-size: 20px;
+      cursor: pointer
+    }
+
+    #act button:hover,
+    #act button.on {
+      color: #fff
+    }
+
+    #act button.on {
+      border-left-color: #fff
+    }
+
+    #act .sp {
+      flex: 1
+    }
+
+    #side {
+      background: var(--side);
+      border-right: 1px solid var(--border);
+      overflow: auto;
+      min-width: 0
+    }
+
+    #wb.nosb #side {
+      display: none
+    }
+
+    .sh {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      padding: 10px 20px;
+      color: var(--dim)
+    }
+
+    details {
+      border-top: 1px solid var(--border)
+    }
+
+    summary {
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 4px 8px;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--side);
+      user-select: none
+    }
+
+    summary::before {
+      content: "\203A";
+      display: inline-block;
+      width: 14px;
+      transition: transform .1s
+    }
+
+    details[open]>summary::before {
+      transform: rotate(90deg)
+    }
+
+    summary:hover {
+      background: var(--hover)
+    }
+
+    .body {
+      padding: 6px 14px 12px 20px;
+      display: grid;
+      gap: 10px
+    }
+
+    label {
+      display: grid;
+      gap: 3px;
+      font-size: 12px
+    }
+
+    label>span.l {
+      display: flex;
+      justify-content: space-between;
+      color: var(--fg)
+    }
+
+    .hint {
+      font-size: 11px;
+      color: var(--dim)
+    }
+
+    input[type=text],
+    input[type=number],
+    select {
+      background: var(--input);
+      border: 1px solid var(--input-b);
+      padding: 4px 6px;
+      height: 26px;
+      border-radius: 2px;
+      width: 100%;
+      min-width: 0
+    }
+
+    input:focus,
+    select:focus,
+    button:focus-visible {
+      outline: 1px solid var(--focus);
+      outline-offset: -1px
+    }
+
+    input.bad {
+      border-color: var(--err)
+    }
+
+    input[type=range] {
+      width: 100%;
+      accent-color: var(--btn)
+    }
+
+    .row {
+      display: flex;
+      gap: 6px;
+      align-items: center
+    }
+
+    .row>* {
+      flex: 1
+    }
+
+    .row>button {
+      flex: none
+    }
+
+    .btn {
+      background: var(--btn);
+      color: #fff;
+      border: 0;
+      padding: 5px 12px;
+      height: 26px;
+      border-radius: 2px;
+      cursor: pointer;
+      white-space: nowrap
+    }
+
+    .btn:hover {
+      background: var(--btn-h)
+    }
+
+    .btn.sec {
+      background: var(--btn2);
+      color: var(--fg)
+    }
+
+    .btn.sec:hover {
+      background: var(--btn2-h)
+    }
+
+    .btn.danger {
+      background: #a1260d;
+      color: #fff
+    }
+
+    .btn.danger:hover {
+      background: #c32f10
+    }
+
+    .btn:disabled {
+      opacity: .4;
+      cursor: not-allowed
+    }
+
+    .btn.sm {
+      padding: 2px 8px;
+      height: 22px;
+      font-size: 12px
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+      max-height: 70px;
+      overflow: auto
+    }
+
+    .chip {
+      background: var(--sel);
+      padding: 0 6px;
+      border-radius: 9px;
+      font-size: 11px
+    }
+
+    .files {
+      display: grid;
+      gap: 1px;
+      max-height: 150px;
+      overflow: auto;
+      border: 1px solid var(--border)
+    }
+
+    .file {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px;
+      cursor: pointer
+    }
+
+    .file:hover {
+      background: var(--hover)
+    }
+
+    .file.sel {
+      background: var(--sel)
+    }
+
+    .file .n {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap
+    }
+
+    .file .s {
+      color: var(--dim);
+      font-size: 11px
+    }
+
+    .file .x {
+      color: var(--dim);
+      background: none;
+      border: 0;
+      cursor: pointer;
+      visibility: hidden
+    }
+
+    .file:hover .x {
+      visibility: visible
+    }
+
+    .file .x:hover {
+      color: var(--err)
+    }
+
+    #drop {
+      border: 1px dashed var(--input-b);
+      padding: 10px;
+      text-align: center;
+      color: var(--dim);
+      cursor: pointer;
+      border-radius: 3px
+    }
+
+    #drop.over,
+    #drop:hover {
+      border-color: var(--focus);
+      color: var(--fg)
+    }
+
+    .err {
+      color: var(--err);
+      font-size: 12px;
+      white-space: pre-wrap
+    }
+
+    /* editor */
+    #ed {
+      display: grid;
+      grid-template-rows: 35px 1fr 6px var(--ph, 240px);
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg)
+    }
+
+    #ed.nopanel {
+      grid-template-rows: 35px 1fr 0 0
+    }
+
+    #ed.nopanel #panel,
+    #ed.nopanel #gut {
+      display: none
+    }
+
+    #tabs {
+      background: var(--side);
+      display: flex;
+      overflow-x: auto
+    }
+
+    #tabs button {
+      background: var(--tab);
+      border: 0;
+      border-right: 1px solid var(--border);
+      padding: 0 16px;
+      cursor: pointer;
+      color: var(--dim);
+      white-space: nowrap
+    }
+
+    #tabs button.on {
+      background: var(--tab-a);
+      color: var(--fg);
+      box-shadow: inset 0 1px var(--status)
+    }
+
+    #tabs .sp {
+      flex: 1
+    }
+
+    #view {
+      overflow: auto;
+      padding: 16px 20px;
+      min-height: 0
+    }
+
+    .page {
+      display: none;
+      gap: 16px;
+      max-width: 1100px
+    }
+
+    .page.on {
+      display: grid
+    }
+
+    h2 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      color: var(--dim);
+      margin: 0 0 6px;
+      font-weight: 600
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 8px
+    }
+
+    .card {
+      background: var(--side);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      border-radius: 3px;
+      min-width: 0
+    }
+
+    .card .k {
+      font-size: 11px;
+      color: var(--dim);
+      text-transform: uppercase;
+      letter-spacing: .04em
+    }
+
+    .card .v {
+      font-size: 15px;
+      margin-top: 2px;
+      overflow-wrap: anywhere
+    }
+
+    .card .v.n {
+      color: var(--num)
+    }
+
+    .card .v.s {
+      color: var(--ty)
+    }
+
+    .card .v.rng {
+      white-space: nowrap;
+      font-size: 14px
+    }
+
+    .card .sub {
+      font-size: 11px;
+      color: var(--dim)
+    }
+
+    .bar {
+      height: 6px;
+      background: var(--track);
+      border-radius: 3px;
+      overflow: hidden;
+      margin-top: 6px
+    }
+
+    .bar>i {
+      display: block;
+      height: 100%;
+      background: var(--btn);
+      width: 0;
+      transition: width .15s
+    }
+
+    .bar.big {
+      height: 14px;
+      border-radius: 2px
+    }
+
+    .bar.big>i {
+      background: var(--status)
+    }
+
+    .bar.ok>i {
+      background: var(--ok)
+    }
+
+    .bar.warn>i {
+      background: var(--warn)
+    }
+
+    .bar.err>i {
+      background: var(--err)
+    }
+
+    .empty {
+      color: var(--dim);
+      padding: 30px 0;
+      text-align: center;
+      border: 1px dashed var(--border);
+      border-radius: 3px
+    }
+
+    /* flash map */
+    .map {
+      display: flex;
+      gap: 2px;
+      height: 56px
+    }
+
+    .seg {
+      position: relative;
+      background: var(--track);
+      min-width: 14px;
+      border-radius: 2px;
+      overflow: hidden;
+      cursor: default
+    }
+
+    .seg .f {
+      position: absolute;
+      inset: auto 0 0 0;
+      background: var(--btn);
+      opacity: .9
+    }
+
+    .seg .t {
+      position: absolute;
+      left: 3px;
+      top: 2px;
+      font-size: 10px;
+      color: var(--fg);
+      mix-blend-mode: normal;
+      text-shadow: 0 0 3px var(--bg)
+    }
+
+    .seg.er {
+      outline: 1px dashed var(--warn);
+      outline-offset: -2px
+    }
+
+    .seg.erasing .f,
+    .seg.writing .f {
+      background: var(--warn)
+    }
+
+    .seg.verified .f {
+      background: var(--ok)
+    }
+
+    .seg.failed {
+      outline: 2px solid var(--err);
+      outline-offset: -2px
+    }
+
+    .seg.failed .f {
+      background: var(--err)
+    }
+
+    .seg.erasing,
+    .seg.writing {
+      animation: pulse 1s infinite
+    }
+
+    .legend {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--dim)
+    }
+
+    .legend i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      margin-right: 4px;
+      vertical-align: -1px;
+      border-radius: 2px
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%
+    }
+
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      color: var(--dim);
+      text-align: left;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-bottom: 1px solid var(--border)
+    }
+
+    td {
+      padding: 3px 8px;
+      border-bottom: 1px solid var(--border)
+    }
+
+    tr:hover td {
+      background: var(--hover)
+    }
+
+    td.r,
+    th.r {
+      text-align: right
+    }
+
+    .tag {
+      padding: 0 6px;
+      border-radius: 2px;
+      font-size: 11px;
+      background: var(--sel)
+    }
+
+    .tag.ok {
+      color: var(--ok)
+    }
+
+    .tag.warn {
+      color: var(--warn)
+    }
+
+    .tag.err {
+      color: var(--err)
+    }
+
+    .tag.info {
+      color: var(--info)
+    }
+
+    /* targets */
+    .targets {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 8px
+    }
+
+    .tg {
+      background: var(--side);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--dim);
+      padding: 6px 10px;
+      border-radius: 3px
+    }
+
+    .tg b {
+      font-size: 15px
+    }
+
+    .tg .st {
+      font-size: 11px;
+      color: var(--dim);
+      text-transform: lowercase
+    }
+
+    .tg.success {
+      border-left-color: var(--ok)
+    }
+
+    .tg.warning {
+      border-left-color: var(--warn)
+    }
+
+    .tg.fail {
+      border-left-color: var(--err)
+    }
+
+    .tg.running {
+      border-left-color: var(--info);
+      background: var(--hover)
+    }
+
+    .tg.success .st {
+      color: var(--ok)
+    }
+
+    .tg.warning .st {
+      color: var(--warn)
+    }
+
+    .tg.fail .st {
+      color: var(--err)
+    }
+
+    .tg.running .st {
+      color: var(--info)
+    }
+
+    .stats {
+      display: flex;
+      gap: 24px;
+      flex-wrap: wrap
+    }
+
+    .stats div {
+      display: grid
+    }
+
+    .stats .k {
+      font-size: 11px;
+      color: var(--dim);
+      text-transform: uppercase
+    }
+
+    .stats .v {
+      font-size: 16px
+    }
+
+    /* help */
+    .help h3 {
+      margin: 12px 0 4px;
+      font-size: 13px;
+      color: var(--ty)
+    }
+
+    .help p,
+    .help li {
+      margin: 2px 0;
+      color: var(--fg)
+    }
+
+    .help code {
+      background: var(--sel);
+      padding: 0 4px;
+      border-radius: 2px;
+      color: var(--str)
+    }
+
+    .help ul,
+    .help ol {
+      padding-left: 20px;
+      margin: 4px 0
+    }
+
+    /* panel */
+    #gut {
+      cursor: row-resize;
+      background: var(--border)
+    }
+
+    #gut:hover {
+      background: var(--focus)
+    }
+
+    #panel {
+      display: grid;
+      grid-template-rows: 30px 1fr;
+      min-height: 0;
+      background: var(--bg)
+    }
+
+    #ptools {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      overflow: hidden
+    }
+
+    #ptools .t {
+      text-transform: uppercase;
+      font-size: 11px;
+      border-bottom: 1px solid var(--fg);
+      padding: 5px 0
+    }
+
+    #ptools label {
+      display: flex;
+      grid-template: none;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      white-space: nowrap
+    }
+
+    #ptools label input {
+      margin: 0
+    }
+
+    #ptools input[type=search] {
+      background: var(--input);
+      border: 1px solid var(--input-b);
+      height: 20px;
+      width: 130px;
+      padding: 0 6px
+    }
+
+    #ptools .sp {
+      flex: 1
+    }
+
+    .console {
+      overflow: auto;
+      padding: 4px 12px;
+      font-size: 12px;
+      color: var(--code);
+      min-height: 0
+    }
+
+    .ln {
+      white-space: pre-wrap;
+      word-break: break-word
+    }
+
+    .ln .ts {
+      color: var(--dim);
+      margin-right: 8px
+    }
+
+    .ln.ok {
+      color: var(--ok)
+    }
+
+    .ln.warn,
+    .ln.warning {
+      color: var(--warn)
+    }
+
+    .ln.error,
+    .ln.critical {
+      color: var(--err)
+    }
+
+    .ln.debug {
+      color: var(--dim)
+    }
+
+    .ln.hide {
+      display: none
+    }
+
+    /* status bar */
+    #status {
+      background: var(--status);
+      color: var(--status-fg);
+      display: flex;
+      align-items: center;
+      gap: 0;
+      font-size: 12px;
+      overflow: hidden;
+      white-space: nowrap
+    }
+
+    #status>* {
+      padding: 0 10px;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      border: 0;
+      background: none;
+      color: inherit;
+      cursor: default
+    }
+
+    #status button {
+      cursor: pointer
+    }
+
+    #status button:hover {
+      background: #ffffff22
+    }
+
+    #status.busy {
+      background: #ca5100
+    }
+
+    #status .sp {
+      flex: 1
+    }
+
+    /* modal & toast */
+    #modal {
+      position: fixed;
+      inset: 0;
+      background: #0006;
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 15vh;
+      z-index: 10
+    }
+
+    #modal.on {
+      display: flex
+    }
+
+    #dlg {
+      background: var(--side);
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 30px var(--shadow);
+      width: min(520px, 92vw);
+      border-radius: 4px
+    }
+
+    #dlg h4 {
+      margin: 0;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      color: var(--warn);
+      font-size: 13px
+    }
+
+    #dlg p {
+      margin: 0;
+      padding: 14px 16px;
+      white-space: pre-wrap
+    }
+
+    #dlg .acts {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 10px 16px;
+      border-top: 1px solid var(--border)
+    }
+
+    #toast {
+      position: fixed;
+      right: 16px;
+      bottom: 34px;
+      display: grid;
+      gap: 6px;
+      z-index: 11
+    }
+
+    .toast {
+      background: var(--side);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--err);
+      padding: 8px 12px;
+      box-shadow: 0 2px 8px var(--shadow);
+      max-width: 380px;
+      white-space: pre-wrap;
+      border-radius: 3px
+    }
+
+    .toast.ok {
+      border-left-color: var(--ok)
+    }
+
+    @media (max-width:860px) {
+      body {
+        overflow: auto;
+        display: block
+      }
+
+      #wb,
+      #wb.nosb {
+        display: block
+      }
+
+      #act {
+        display: none
+      }
+
+      #side {
+        border: 0
+      }
+
+      #ed {
+        display: block
+      }
+
+      #view {
+        overflow: visible
+      }
+
+      #panel {
+        height: 300px
+      }
+
+      #gut {
+        display: none
+      }
+
+      #status {
+        position: sticky;
+        bottom: 0
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div id="title">
+    <span><span class="dot" id="conn"></span><b>STM32 UART Mass Programmer</b></span>
+    <span class="hint" id="tinfo"></span><span class="sp"></span>
+    <span class="hint" id="tstate"></span>
+  </div>
+
+  <div id="wb">
+    <nav id="act">
+      <button id="bSide" class="on" title="Toggle settings sidebar (Ctrl+B)">&#9776;</button>
+      <button id="bPanel" class="on" title="Toggle console (Ctrl+J)">&#9013;</button>
+      <span class="sp"></span>
+      <button id="bTheme" title="Toggle dark / light theme">&#9680;</button>
+    </nav>
+
+    <aside id="side">
+      <details open>
+        <summary>Firmware</summary>
+        <div class="body">
+          <div id="drop" tabindex="0">Drop .hex here or click to upload</div>
+          <input id="upl" type="file" accept=".hex" hidden>
+          <div class="files" id="files"></div>
+          <label><span class="l">Device</span>
+            <select id="device">
+              <option value="auto">Auto-detect from bootloader PID</option>
+            </select>
+            <span class="hint" id="devinfo">The target's product ID selects flash layout and erase
+              method.</span></label>
+          <div id="custom" class="body" style="display:none;padding:0;gap:8px">
+            <label><span class="l">Flash base address</span><input type="text" id="dev_base"></label>
+            <label><span class="l">Erase units</span><input type="text" id="dev_layout" placeholder="16K*4 64K 128K*7">
+              <span class="hint">Sizes in order, <code>size*count</code>. Sector devices: real sectors. Page devices:
+                pages, e.g. <code>2K*256</code> (unit number = page number, multiples of 256 B).</span></label>
+          </div>
+          <label><span class="l">Flash size (bytes)</span>
+            <input type="text" id="flash_size" list="flashSizes" placeholder="0 = auto">
+            <span class="hint">0 = read from the device's flash-size register (else profile maximum). Used for range
+              check and usage %.</span>
+            <datalist id="flashSizes">
+              <option value="0">
+              <option value="65536">
+              <option value="131072">
+              <option value="262144">
+              <option value="524288">
+              <option value="1048576">
+              <option value="2097152">
+            </datalist></label>
+          <label><span class="l">CRC range</span>
+            <input type="text" id="crc_range" placeholder="* (hex file bounds)">
+            <span class="hint">start-end, start-*, *-end, * or bare end. &ge;4 bytes, aligned to words.</span></label>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Targets</summary>
+        <div class="body">
+          <label><span class="l">Target IDs</span>
+            <input type="text" id="targets" placeholder="1-10 12 25">
+            <span class="hint">Singles and ranges, space or comma separated.</span></label>
+          <label><span class="l">ID flash address (optional)</span>
+            <input type="text" id="id_address" placeholder="disabled, e.g. 0x0800FFF0">
+            <span class="hint">Check ID on this flash address, the value must match the target ID.</span></label>
+          <div class="row">
+            <label><span class="l">ID width</span>
+              <select id="id_width">
+                <option value="8">8 bit</option>
+                <option value="16">16 bit</option>
+                <option value="32">32 bit</option>
+              </select></label>
+            <label><span class="l">Byte order</span>
+              <select id="id_endian">
+                <option value="little">Little-endian</option>
+                <option value="big">Big-endian</option>
+              </select></label>
+          </div>
+          <div class="chips" id="tchips"></div>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Serial link</summary>
+        <div class="body">
+          <label><span class="l">Port <span class="hint">list refreshes when opened</span></span>
+            <select id="port"></select><span class="hint" id="pinfo"></span></label>
+          <label><span class="l">Baudrate <span class="hint" id="bwarn"></span></span>
+            <input type="text" id="baudrate" list="bauds"><datalist id="bauds"></datalist></label>
+          <label><span class="l">Autotune threshold <b id="tv"></b></span>
+            <input type="range" id="tune_threshold" min="0" max="1" step="0.05">
+            <span class="hint">0 disables baudrate sync/tuning. Otherwise the best baud with &ge; this GET success rate
+              is used.</span></label>
+        </div>
+      </details>
+
+      <details open>
+        <summary>Programming &amp; Readback</summary>
+        <div class="body">
+          <label><span class="l">Pre-erase units</span>
+            <input type="text" id="erase" placeholder="e.g. 0-5 9"><span class="hint">Erased before programming. Click a
+              row in the Erase units table to toggle.</span></label>
+          <label><span class="l">Application start address</span>
+            <input type="text" id="address"><span class="hint">Used for the "go" command. You are asked if it differs
+              from the hex start.</span></label>
+          <div class="row">
+            <label><span class="l">Cmd attempts</span><input type="number" min="1" id="attempts"></label>
+            <label><span class="l">Erase attempts</span><input type="number" min="1" id="attempts_erase"></label>
+          </div>
+          <label><span class="l">Target attempts</span><input type="number" min="1" id="target_attempts">
+            <span class="hint">After a programming failure (device reset, cable/usbip drop) the whole target is retried:
+              reconnect
+              port, re-enter bootloader, program again.</span></label>
+          <label><span class="l">Mismatch limit per target</span>
+            <input type="number" min="0" step="1" id="mismatch_limit">
+            <span class="hint">Stop checking a target after this many mismatching 256-byte chunks; 0 = no limit. Check
+              does not retry targets.</span></label>
+          <label><span class="l">Dump range (optional)</span>
+            <input type="text" id="dump_range" placeholder="* (full flash)">
+            <span class="hint">start-end, start-*, *-end, *, bare end or blank. End is exclusive; * or blank dumps full
+              detected flash.</span></label>
+        </div>
+      </details>
+
+      <details>
+        <summary>Settings</summary>
+        <div class="body">
+          <div class="row">
+            <button class="btn sec" id="exp">Export JSON</button>
+            <button class="btn sec" id="imp">Import JSON</button>
+            <button class="btn sec" id="rst">Reset</button>
+          </div>
+          <input type="file" id="impf" accept=".json" hidden>
+          <span class="hint">Settings are also remembered in this browser.</span>
+        </div>
+      </details>
+
+      <div class="body" style="border-top:1px solid var(--border)">
+        <div class="err" id="cerr"></div>
+        <div class="row">
+          <button class="btn" id="go">&#9654; Start programming</button>
+          <button class="btn sec" id="check">Check firmware</button>
+        </div>
+        <div class="row">
+          <button class="btn sec" id="dump">Dump flash</button>
+          <button class="btn danger" id="stop" disabled>Abort</button>
+        </div>
+        <span class="hint">Check compares nonblank firmware chunks; dump saves the selected range from each target as
+          Intel HEX.</span>
+      </div>
+    </aside>
+
+    <main id="ed">
+      <div id="tabs">
+        <button data-p="ov" class="on">Overview</button>
+        <button data-p="pr">Programming</button>
+        <button data-p="hp">Help</button>
+      </div>
+      <div id="view">
+        <section class="page on" id="p-ov">
+          <div id="ovEmpty" class="empty">Select or upload a .hex file to see its statistics.</div>
+          <div id="ovBody" style="display:none;gap:16px">
+            <div>
+              <h2>Firmware <span id="ovfile" style="text-transform:none"></span></h2>
+              <div class="cards" id="cards"></div>
+            </div>
+            <div id="mapW">
+              <h2>Flash map</h2>
+              <div class="map" id="map"></div>
+              <div class="legend" style="margin-top:6px">
+                <span><i style="background:var(--btn)"></i>hex data</span><span><i
+                    style="outline:1px dashed var(--warn);outline-offset:-1px"></i>pre-erase</span>
+                <span><i style="background:var(--warn)"></i>erasing / writing</span><span><i
+                    style="background:var(--ok)"></i>verified</span><span><i
+                    style="background:var(--err)"></i>failed</span>
+              </div>
+            </div>
+            <div id="stabW">
+              <h2>Erase units</h2>
+              <table id="stab"></table>
+            </div>
+            <div class="empty" id="secNote" style="display:none">Flash layout is resolved from the target's product ID
+              once connected. Pick a device to preview sectors here.</div>
+          </div>
+        </section>
+
+        <section class="page" id="p-pr">
+          <div>
+            <h2>Progress</h2>
+            <div class="bar big" id="tbar"><i></i></div>
+            <div class="stats" style="margin-top:10px">
+              <div><span class="k">Total</span><span class="v mono" id="sPct">0%</span></div>
+              <div><span class="k">Chunks processed</span><span class="v mono" id="sChunks">0 / 0</span></div>
+              <div><span class="k">Write speed</span><span class="v mono" id="sSpd">&ndash;</span></div>
+              <div><span class="k">Elapsed</span><span class="v mono" id="sEl">&ndash;</span></div>
+              <div><span class="k">ETA</span><span class="v mono" id="sEta">&ndash;</span></div>
+              <div><span class="k">Now</span><span class="v" id="sNow">Idle</span></div>
+            </div>
+            <div id="subw" style="display:none;margin-top:10px">
+              <div class="hint" id="subt"></div>
+              <div class="bar"><i id="subb"></i></div>
+            </div>
+          </div>
+          <div>
+            <h2>Targets</h2>
+            <div class="targets" id="tgs"></div>
+            <div class="empty" id="tgEmpty">No session yet. Start programming from the sidebar.</div>
+          </div>
+          <div id="prMapW" style="display:none">
+            <h2>Current target &middot; flash sectors</h2>
+            <div class="map" id="map2"></div>
+          </div>
+          <div id="sumW" style="display:none">
+            <h2>Summary</h2>
+            <table id="sum"></table>
+            <div class="row" style="margin-top:8px;justify-content:flex-start">
+              <button class="btn sec" id="dlsum">Download report</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="page help" id="p-hp">
+          <div>
+            <h3>Workflow</h3>
+            <ul>
+              <li>Upload a <code>.hex</code> (stored on the machine running the server). Overview shows span, EIP, flash
+                usage, CRC32 and the sectors that will be erased.</li>
+              <li>Pick the serial port the programmer is wired to, list target IDs, press <b>Start</b>.</li>
+              <li>Optionally set an ID flash address and its width/byte order. It is checked against each target ID
+                before any erase or write; unreadable or mismatched IDs stop the run.</li>
+              <li>For every target: probe bootloader &rarr; enter bootloader (<code>pre()</code> hook) &rarr; baud sync
+                &amp; tune &rarr; PID check &rarr; command check &rarr; optional pre-erase &rarr; per-sector erase /
+                write / verify &rarr; <code>go</code> &rarr; optional <code>post()</code> checks.</li>
+            </ul>
+            <h3>Dialogs</h3>
+            <p>The old yes/no console prompts appear as dialogs: start address differs from hex, baudrate not in the
+              standard list, and continue-after-failure.</p>
+            <h3>Statuses</h3>
+            <ul>
+              <li><span class="tag ok">success</span> all sectors verified, application started</li>
+              <li><span class="tag warn">warning</span> succeeded after retries or write/verify warnings</li>
+              <li><span class="tag err">fail</span> sync/PID/erase/verify/start failed</li>
+              <li><span class="tag">undefined</span> not reached (e.g. aborted)</li>
+            </ul>
+            <h3>Abort</h3>
+            <p>Takes effect at the next chunk / sync step, not in the middle of a blocking serial read. The serial port
+              is closed afterwards.</p>
+            <h3>Keys</h3>
+            <ul>
+              <li><code>Ctrl+B</code> sidebar, <code>Ctrl+J</code> console, <code>Ctrl+Enter</code> start</li>
+            </ul>
+            <h3>Progress, speed, ETA</h3>
+            <ul>
+              <li>Progress counts only chunks (256 B) that are really written and verified. Blank (all
+                <code>0xFF</code>) chunks are skipped and not counted, so a sector with little data adds little.
+              </li>
+              <li><b>Write speed</b> is the pure transfer rate of the write commands (erase, verify, sync and retries
+                are not included). It shows &ndash; whenever no writing is going on, and keeps the final speed after
+                programming completes.</li>
+              <li><b>ETA</b> uses processed-chunk pace and setup/reset durations measured during this run.
+                Single-target runs use chunk pace only; multi-target runs also learn setup/reset duration. It shows
+                “Learning…” until enough progress is measured and excludes dialog waits.</li>
+            </ul>
+            <h3>Connection loss and recovery</h3>
+            <ul>
+              <li>If the serial port disappears (USB adapter unplugged, usbip detached) the tool waits up to 30 s for it
+                to return, under the same name or as the same USB adapter, and reopens it with the same settings.
+                Messages appear in the console.</li>
+              <li>If a target still fails, the whole target is retried <b>Target attempts</b> times (default 3):
+                progress is rolled back, the port is reopened, the bootloader is entered again and the target is
+                reprogrammed from the start.</li>
+              <li>The port list is read fresh every time. Ports that the OS does not list (some virtual / usbip ports)
+                are still tried when selected.</li>
+              <li><b>Abort</b> also cuts a reconnect wait short.</li>
+            </ul>
+            <h3>Supported device</h3>
+            <p id="hpdev"></p>
+            <h3>Custom device (chip not in the list)</h3>
+            <ol>
+              <li><b>Find the product ID.</b> Leave Device on <i>Auto-detect</i> and start once. The console prints
+                <code>Product ID 0x… (not in database)</code> and stops. (Or look it up in ST application note AN2606.)
+              </li>
+              <li><b>Read the flash geometry</b> in the chip's reference manual, chapter <i>Embedded Flash memory</i>:
+                base address (almost always <code>0x08000000</code>) and the sector/page table.</li>
+              <li><b>Select Device &rarr; Custom&hellip;</b> and fill:
+                <ul>
+                  <li><b>Flash base address</b>, e.g. <code>0x08000000</code>.</li>
+                  <li><b>Erase units</b>: sizes in address order, <code>size*count</code>, <code>K</code> = 1024. Each
+                    unit gets the number of its position (0, 1, 2&hellip;) in the erase command, so list the <i>real</i>
+                    erase units of the chip.</li>
+                </ul>
+              </li>
+              <li><b>Flash size</b>: leave 0 (full layout) or enter the real size in bytes to range-check the hex file.
+              </li>
+              <li>Check the <b>Overview</b> flash map: the hex must fit and the highlighted units must be the ones you
+                expect. Then <b>test on one board</b> before the mass run.</li>
+            </ol>
+            <p>Examples (Erase units):</p>
+            <ul>
+              <li>Sector device, 1 MB (F405/F407): <code>16K*4 64K 128K*7</code></li>
+              <li>Sector device, 512 KB (F446): <code>16K*4 64K 128K*3</code></li>
+              <li>Dual-bank 2 MB (F429): <code>16K*4 64K 128K*7 16K*4 64K 128K*7</code> &ndash; second bank continues
+                the numbering (12&hellip;23)</li>
+              <li>Page device, 128 KB with 1 KB pages (F103): <code>1K*128</code></li>
+              <li>Page device, 256 KB with 2 KB pages (G0/G4/L4): <code>2K*128</code></li>
+              <li>F7 1 MB: <code>32K*4 128K 256K*3</code></li>
+            </ul>
+            <p>Rules and limits:</p>
+            <ul>
+              <li>Every unit must be a multiple of 256 B. Chips with pages smaller than 256 B (e.g. L0, 128 B) cannot be
+                described; use a built-in entry.</li>
+              <li>For page devices the unit is one page, so a unit number equals the page number the bootloader expects.
+              </li>
+              <li>The erase command is chosen automatically from what the bootloader reports: legacy Erase
+                <code>0x43</code> (1-byte page numbers, max 255) or Extended Erase <code>0x44</code>.
+              </li>
+              <li>No product-ID check and no flash-size register read are done for Custom. All targets in a run must be
+                the same chip.</li>
+              <li>Chips where erase numbering is not simply sequential (some dual-bank or H7/L5/U5 parts select the bank
+                in the erase code) are not supported by this scheme.</li>
+              <li>The <b>Application start address</b> for the final <code>go</code> command is separate; set it if your
+                image does not start at the flash base.</li>
+              <li>To reuse a profile, <i>Settings &rarr; Export JSON</i> saves it with the other settings.</li>
+            </ul>
+            <h3>Access</h3>
+            <p>Anyone with the URL token can program hardware. Set <code>STM32_WEB_HOST=127.0.0.1</code> to keep it
+              local, <code>STM32_WEB_TOKEN</code> to choose the token.</p>
+          </div>
+        </section>
+      </div>
+      <div id="gut"></div>
+      <div id="panel">
+        <div id="ptools">
+          <span class="t">Console</span>
+          <label><input type="checkbox" data-lv="info" checked>info</label>
+          <label><input type="checkbox" data-lv="ok" checked>ok</label>
+          <label><input type="checkbox" data-lv="warn" checked>warn</label>
+          <label><input type="checkbox" data-lv="error" checked>error</label>
+          <input type="search" id="fq" placeholder="Filter">
+          <label><input type="checkbox" id="fscroll" checked>auto-scroll</label>
+          <span class="sp"></span>
+          <button class="btn sec sm" id="lcopy">Copy</button>
+          <button class="btn sec sm" id="lsave">Save</button>
+          <button class="btn sec sm" id="lclr">Clear</button>
+        </div>
+        <div class="console" id="con"></div>
+      </div>
+    </main>
+  </div>
+
+  <div id="status">
+    <span id="stState">&#9679; Ready</span><span id="stPort"></span><span id="stBaud"></span><span id="stTg"></span>
+    <span class="sp"></span><span id="stPct"></span><span id="stClock"></span>
+  </div>
+
+  <div id="modal">
+    <div id="dlg">
+      <h4>Confirmation required</h4>
+      <p id="dtext"></p>
+      <div class="acts">
+        <button class="btn sec" id="dno">No</button>
+        <button class="btn" id="dyes">Yes</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast"></div>
+
+  <script>
+    "use strict";
+    const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+    const hex = (n, w = 8) => "0x" + Number(n).toString(16).toUpperCase().padStart(w, "0");
+    const kb = n => n >= 1048576 ? (n / 1048576).toFixed(2) + " MB" : n >= 1024 ? (n / 1024).toFixed(1) + " KB" : n + " B";
+    const fmtT = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + "h " : "") + (h || m ? String(m).padStart(h ? 2 : 1, "0") + "m " : "") + String(s % 60).padStart(2, "0") + "s" };
+    const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+    const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch { } } };
+
+    const DEF = { file: "", device: "auto", dev_base: "0x08000000", dev_layout: "16K*4 64K 128K*7", flash_size: "0", crc_range: "", targets: "", id_address: "", id_width: "16", id_endian: "little", port: "", baudrate: "57600", tune_threshold: 0.8, erase: "", address: "0x08000000", attempts: 10, attempts_erase: 10, target_attempts: 3, mismatch_limit: 10, dump_range: "" };
+    const FIELDS = Object.keys(DEF).filter(k => k !== "file");
+    const normalizeCfg = value => { const next = { ...DEF, ...value }; delete next.dump_start; delete next.dump_end; return next };
+    let cfg = normalizeCfg(JSON.parse(store.get("cfg") || "{}"));
+    let meta = null, info = null, ports = [], files = [], formInvalid = false, programInvalid = false, checkInvalid = false;
+    const R = { wspd: null, paused: 0, pauseAt: 0, skew: 0, t1: null, eta: null, etaAt: 0, etaWorkAt: null, etaWorkSec: 0, etaWorkChunks: 0, etaSetupSec: null, etaSetupSamples: 0, etaResetSec: null, etaResetSamples: 0, etaResetAt: null, etaResetPending: false, etaTargetAt: null, etaTargetSetupRecorded: false, state: "idle", done: 0, total: 0, t0: 0, targets: {}, order: [], sectors: {}, cur: null, stage: {}, sub: null, summary: null, cfg: null };
+    const lines = [];
+
+    /* ---------- api ---------- */
+    async function api(path, opt = {}) {
+      const r = await fetch(path, { ...opt, headers: { ...(opt.headers || {}), ...(opt.body && typeof opt.body === "string" ? { "Content-Type": "application/json" } : {}) } });
+      let d = null; try { d = await r.json() } catch { }
+      if (r.status === 401) { location.reload(); throw new Error("unauthorized") }
+      if (!r.ok) throw new Error((d && d.error) || r.statusText);
+      return d;
+    }
+    const post = (p, b) => api(p, { method: "POST", body: JSON.stringify(b || {}) });
+    function toast(msg, ok) { const t = document.createElement("div"); t.className = "toast" + (ok ? " ok" : ""); t.textContent = msg; $("#toast").append(t); setTimeout(() => t.remove(), ok ? 3000 : 7000) }
+
+    /* ---------- theme / layout ---------- */
+    function theme(t) { document.documentElement.dataset.theme = t; store.set("theme", t) }
+    theme(store.get("theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+    $("#bTheme").onclick = () => theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    const togSide = () => { $("#wb").classList.toggle("nosb"); $("#bSide").classList.toggle("on") };
+    const togPanel = () => { $("#ed").classList.toggle("nopanel"); $("#bPanel").classList.toggle("on") };
+    $("#bSide").onclick = togSide; $("#bPanel").onclick = togPanel;
+    addEventListener("keydown", e => {
+      if (e.ctrlKey && e.key === "b") { e.preventDefault(); togSide() }
+      if (e.ctrlKey && e.key === "j") { e.preventDefault(); togPanel() }
+      if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); if (!$("#go").disabled) start() }
+    });
+    $("#gut").onmousedown = e => {
+      e.preventDefault(); const mv = ev => $("#ed").style.setProperty("--ph", Math.max(80, innerHeight - ev.clientY - 22) + "px");
+      const up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up) }; addEventListener("mousemove", mv); addEventListener("mouseup", up)
+    };
+    function tab(p) { $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.p === p)); $$(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)) }
+    $$("#tabs button").forEach(b => b.onclick = () => tab(b.dataset.p));
+
+    /* ---------- config form ---------- */
+    function parseNums(s) {
+      s = String(s || "").replace(/,/g, " ").replace(/\s*-\s*/g, "-").trim(); if (!s) return []; const out = new Set();
+      for (const e of s.split(/\s+/)) { const m = e.match(/^(\d+)(?:-(\d+))?$/); if (!m) return null; const a = +m[1], b = m[2] === undefined ? a : +m[2]; if (a > b || b - a > 100000) return null; for (let i = a; i <= b; i++)out.add(i) }
+      return [...out].sort((a, b) => a - b);
+    }
+    function save() { store.set("cfg", JSON.stringify(cfg)) }
+    function loadForm() { for (const k of FIELDS) { const el = $("#" + k); if (el) el.value = cfg[k] } $("#tv").textContent = Number(cfg.tune_threshold) ? Number(cfg.tune_threshold).toFixed(2) : "off"; validate() }
+    function readForm() { for (const k of FIELDS) { const el = $("#" + k); if (el) cfg[k] = el.type === "range" ? +el.value : el.value } save() }
+    let statT;
+    function validate() {
+      $("#custom").style.display = $("#device").value === "custom" ? "grid" : "none";
+      const dv = meta && meta.devices.find(d => d.pid === $("#device").value);
+      $("#devinfo").textContent = dv ? `${dv.pid} \u00b7 ${dv.layout} \u00b7 ${kb(dv.flash)} \u00b7 base ${hex(dv.base)}` : $("#device").value === "custom" ? "No PID check; you define the layout." : "The target's product ID selects flash layout and erase method.";
+      const t = parseNums($("#targets").value), e = parseNums($("#erase").value);
+      const idText = $("#id_address").value.trim(), idWidth = Number($("#id_width").value), idEndian = $("#id_endian").value;
+      const idAddressSyntax = /^(?:0[xX][0-9a-fA-F]+|\d+)$/.test(idText);
+      const idAddress = idAddressSyntax ? Number(idText) : NaN;
+      const idAddressOk = !idText || (Number.isSafeInteger(idAddress) && idAddress >= 0 && idAddress <= 0xFFFFFFFF);
+      const idWidthOk = [8, 16, 32].includes(idWidth), idEndianOk = ["little", "big"].includes(idEndian);
+      const idTargetsFit = !idText || t === null || !idWidthOk || t.every(x => x < 2 ** idWidth);
+      const mismatchLimitText = $("#mismatch_limit").value.trim();
+      const mismatchLimitOk = /^\d+$/.test(mismatchLimitText);
+      $("#targets").classList.toggle("bad", t === null); $("#erase").classList.toggle("bad", e === null);
+      $("#id_address").classList.toggle("bad", !!idText && !idAddressOk);
+      $("#id_width").classList.toggle("bad", !!idText && !idWidthOk);
+      $("#id_endian").classList.toggle("bad", !!idText && !idEndianOk);
+      const chips = $("#tchips"); chips.innerHTML = t && t.length ? (t.length > 60 ? t.slice(0, 60).map(x => `<span class="chip">${x}</span>`).join("") + `<span class="chip">+${t.length - 60}</span>` : t.map(x => `<span class="chip">${x}</span>`).join("")) : "";
+      const b = parseInt($("#baudrate").value, 10);
+      $("#bwarn").textContent = meta && b && !meta.baudrates.includes(b) ? "not a standard rate" : ""; $("#bwarn").style.color = "var(--warn)";
+      $("#tv").textContent = +cfg.tune_threshold ? (+cfg.tune_threshold).toFixed(2) : "off";
+      const p = ports.find(x => x.device === $("#port").value); $("#pinfo").textContent = p ? [p.description, p.manufacturer].filter(x => x && x !== "n/a").join(" · ") : "";
+      const errs = []; if (!cfg.file) errs.push("No firmware selected"); if (t === null || !t || !t.length) errs.push("Targets: enter IDs like 1-10 12"); if (!$("#port").value) errs.push("No serial port");
+      if (idText && !idAddressOk) errs.push("Target ID address: enter a 32-bit decimal or hex address");
+      if (idText && !idWidthOk) errs.push("Target ID width: choose 8, 16, or 32 bits");
+      if (idText && !idEndianOk) errs.push("Target ID byte order: choose little or big endian");
+      if (idText && !idTargetsFit) errs.push(`Target IDs must fit in ${idWidth}-bit format`);
+      checkInvalid = !mismatchLimitOk;
+      formInvalid = errs.length > 0;
+      programInvalid = formInvalid || e === null;
+      $("#cerr").textContent = [...errs, ...(e === null ? ["Pre-erase list invalid (programming only)"] : []), ...(checkInvalid ? ["Mismatch limit (check only): enter a non-negative integer"] : [])].join("\n");
+      $("#go").disabled = R.state !== "idle" || programInvalid;
+      $("#check").disabled = R.state !== "idle" || formInvalid || checkInvalid;
+      $("#dump").disabled = R.state !== "idle" || formInvalid;
+      const ex = new Set(e || []); R.erase = ex; renderSectors();
+    }
+    FIELDS.forEach(k => { const el = $("#" + k); if (!el) return; el.addEventListener("input", () => { readForm(); validate(); if (["flash_size", "crc_range", "device", "dev_base", "dev_layout"].includes(k)) { clearTimeout(statT); statT = setTimeout(loadStat, 400) } }) });
+    $("#port").addEventListener("change", () => { readForm(); validate() });
+    $("#rst").onclick = () => { cfg = { ...DEF, file: cfg.file, port: cfg.port }; save(); loadForm(); loadStat() };
+    $("#exp").onclick = () => dl("stm32-settings.json", JSON.stringify(cfg, null, 2), "application/json");
+    $("#imp").onclick = () => $("#impf").click();
+    $("#impf").onchange = async e => { try { cfg = normalizeCfg(JSON.parse(await e.target.files[0].text())); save(); loadForm(); loadStat(); toast("Settings imported", 1) } catch (x) { toast("Invalid settings file") } e.target.value = "" };
+    function dl(name, text, type = "text/plain") { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
+
+    /* ---------- files ---------- */
+    async function loadFiles() {
+      files = await api("/api/files"); if (cfg.file && !files.some(f => f.name === cfg.file)) cfg.file = ""; if (!cfg.file && files[0]) cfg.file = files[0].name; save(); renderFiles();
+    }
+    function renderFiles() {
+      const box = $("#files"); box.style.display = files.length ? "" : "none";
+      box.innerHTML = files.map(f => `<div class="file ${f.name === cfg.file ? "sel" : ""}" data-n="${esc(f.name)}"><span>${f.name === cfg.file ? "●" : "○"}</span><span class="n" title="${esc(f.name)}">${esc(f.name)}</span><span class="s">${kb(f.size)}</span><button class="x" title="Delete">✕</button></div>`).join("");
+      box.querySelectorAll(".file").forEach(el => { el.onclick = ev => { if (ev.target.classList.contains("x")) { delFile(el.dataset.n); return } cfg.file = el.dataset.n; save(); renderFiles(); validate(); loadStat() } });
+    }
+    async function delFile(n) { if (!confirm("Delete " + n + " from the server?")) return; await api("/api/files?name=" + encodeURIComponent(n), { method: "DELETE" }); if (cfg.file === n) { cfg.file = ""; info = null; renderInfo() } await loadFiles(); validate(); loadStat() }
+    async function upload(file) {
+      if (!file) return; if (!/\.hex$/i.test(file.name)) { toast("Only .hex files are supported"); return }
+      try { const r = await api("/api/hex", { method: "POST", headers: { "X-Filename": encodeURIComponent(file.name) }, body: file }); cfg.file = r.name; save(); await loadFiles(); validate(); loadStat(); toast(r.duplicate ? "File already uploaded as " + r.name : "Uploaded " + r.name, 1) } catch (e) { toast("Upload failed: " + e.message) }
+    }
+    const drop = $("#drop"); drop.onclick = () => $("#upl").click(); $("#upl").onchange = e => { upload(e.target.files[0]); e.target.value = "" };
+    ["dragover", "dragenter"].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.add("over") }));
+    ["dragleave", "drop"].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.remove("over") }));
+    drop.addEventListener("drop", e => upload(e.dataTransfer.files[0]));
+    addEventListener("dragover", e => e.preventDefault()); addEventListener("drop", e => { e.preventDefault(); if (e.target !== drop && e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]) });
+
+    /* ---------- ports ---------- */
+    async function loadPorts() {
+      const fresh = await api("/api/ports"), sel = $("#port"), keep = sel.value || cfg.port;
+      if (JSON.stringify(fresh.map(p => p.device)) === JSON.stringify(ports.map(p => p.device)) && sel.options.length) { ports = fresh; validate(); return }
+      ports = fresh;
+      sel.innerHTML = ports.length ? ports.map(p => `<option value="${esc(p.device)}">${esc(p.device)}</option>`).join("") : `<option value="">(no serial ports found)</option>`;
+      if (ports.some(p => p.device === keep)) sel.value = keep; else { sel.value = ports[0] ? ports[0].device : ""; cfg.port = sel.value }
+      save(); validate();
+    }
+    ["mousedown", "focus"].forEach(ev => $("#port").addEventListener(ev, () => { if (R.state === "idle") loadPorts().catch(() => { }) }));
+
+    /* ---------- firmware info ---------- */
+    async function loadStat() {
+      if (!cfg.file) { info = null; renderInfo(); return }
+      try { info = await post("/api/stat", { file: cfg.file, flash_size: cfg.flash_size, crc_range: cfg.crc_range }); $("#ovEmpty").classList.remove("err") }
+      catch (e) { info = null; $("#ovEmpty").textContent = "Cannot read firmware: " + e.message; $("#ovEmpty").classList.add("err") }
+      renderInfo();
+    }
+    function card(k, v, cls = "", sub = "", extra = "") { return `<div class="card"><div class="k">${k}</div><div class="v ${cls} mono">${v}</div>${sub ? `<div class="sub">${sub}</div>` : ""}${extra}</div>` }
+    function renderInfo() {
+      $("#ovEmpty").style.display = info ? "none" : ""; $("#ovBody").style.display = info ? "grid" : "none";
+      if (!info) { if (!cfg.file) $("#ovEmpty").textContent = "Select or upload a .hex file to see its statistics."; return }
+      const i = info, usage = i.flash_size ? i.bytes / i.flash_size * 100 : null;
+      $("#ovfile").textContent = "· " + i.file; $("#tinfo").textContent = `${i.file} · ${kb(i.bytes)} · CRC32 ${hex(i.crc32)}`;
+      $("#cards").innerHTML =
+        card("Device", i.device ? esc(i.device) : "Auto-detect", "s", i.pid ? i.pid : i.device ? "custom profile" : "resolved from PID on connect") + card("Address range", `${hex(i.start)} – ${hex(i.end)}`, "n rng", "end inclusive") + card("Entry (EIP)", hex(i.eip), "n", i.eip ? "" : "not set in hex") +
+        card("Image size", kb(i.bytes), "n", `${i.bytes} bytes span · ${i.payload} bytes of data${i.segments > 1 ? ` in ${i.segments} segments` : ""}`) +
+        card("Flash usage", usage === null ? "n/a" : usage.toFixed(2) + "%", "n", i.flash_size ? `of ${kb(i.flash_size)}` : "known once device is resolved", usage === null ? "" : `<div class="bar ${usage > 90 ? "err" : usage > 75 ? "warn" : ""}"><i style="width:${Math.min(100, usage)}%"></i></div>`) +
+        card("CRC range", `${hex(i.crc_start)} – ${hex(i.crc_end)}`, "n rng", `${i.crc_words} words`) +
+        `<div class="card"><div class="k">CRC32 (STM32 HW)</div><div class="v s mono">${hex(i.crc32)}</div><div class="sub"><a href="#" id="ccopy" style="color:var(--info)">copy</a></div></div>` +
+        card("Units to program", i.sectors.length ? compact(i.sectors.filter(s => s.used).map(s => s.index)) : "\u2013", "n", i.sectors.length ? `${i.sectors.filter(s => s.used).length} of ${i.sectors.length}` : "after PID read");
+      $("#ccopy").onclick = e => { e.preventDefault(); navigator.clipboard && navigator.clipboard.writeText(hex(i.crc32)); toast("CRC32 copied", 1) };
+      renderSectors();
+    }
+    function compact(a) { const o = []; for (let i = 0; i < a.length;) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; o.push(j > i ? a[i] + "-" + a[j] : "" + a[i]); i = j + 1 } return o.join(", ") }
+    function secState(idx) { const s = R.sectors[idx]; return s ? s.state : "" }
+    function renderSectors() {
+      const secs = (info && info.sectors) || [];
+      $("#secNote").style.display = secs.length ? "none" : ""; $("#stabW").style.display = secs.length ? "" : "none"; if (!secs.length) { $("#map").innerHTML = $("#map2").innerHTML = ""; return }
+      const tot = secs.reduce((a, s) => a + s.size, 0);
+      const mk = () => secs.map(s => {
+        const st = secState(s.index), pct = s.size ? s.fill / s.size * 100 : 0;
+        return `<div class="seg ${R.erase && R.erase.has(s.index) ? "er" : ""} ${st}" style="flex:${Math.max(s.size / tot * 100, 3)} 1 0" title="Sector ${s.index} · ${hex(s.start)} · ${kb(s.size)}\nused ${s.fill} B (${pct.toFixed(1)}%)${st ? "\n" + st : ""}"><span class="t">${s.index}</span><span class="f" style="height:${st === "verified" || st === "writing" || st === "erasing" ? 100 : pct}%"></span></div>`
+      }).join("");
+      $("#map").innerHTML = mk(); $("#map2").innerHTML = mk();
+      $("#stab").innerHTML = `<tr><th>#</th><th>Address</th><th class="r">Size</th><th class="r">Used</th><th class="r">Fill</th><th>Plan</th><th>Live</th></tr>` + secs.map(s => {
+        const er = R.erase && R.erase.has(s.index), st = secState(s.index), pct = s.fill / s.size * 100;
+        const cls = { verified: "ok", failed: "err", erasing: "warn", writing: "warn", retry: "warn", erased: "ok" }[st] || "";
+        return `<tr data-s="${s.index}" style="cursor:pointer" title="Click to toggle pre-erase"><td class="mono">${s.index}</td><td class="mono">${hex(s.start)}</td><td class="r">${kb(s.size)}</td><td class="r mono">${s.fill}</td><td class="r">${pct.toFixed(1)}%</td>
+    <td>${s.used ? '<span class="tag info">program</span> ' : ""}${er ? '<span class="tag warn">pre-erase</span>' : ""}${!s.used && !er ? '<span class="hint">–</span>' : ""}</td>
+    <td>${st ? `<span class="tag ${cls}">${st}${R.sectors[s.index].total && st === "writing" ? ` ${Math.round(R.sectors[s.index].done / R.sectors[s.index].total * 100)}%` : ""}</span>` : ""}</td></tr>`
+      }).join("");
+      $$("#stab tr[data-s]").forEach(tr => tr.onclick = () => {
+        if (R.state !== "idle") return; const set = new Set(parseNums($("#erase").value) || []); const n = +tr.dataset.s; set.has(n) ? set.delete(n) : set.add(n);
+        $("#erase").value = [...set].sort((a, b) => a - b).join(" "); readForm(); validate()
+      });
+    }
+
+    /* ---------- console ---------- */
+    const hidden = new Set();
+    function lineVisible(l) { return !hidden.has(l.level) && (!$("#fq").value || l.text.toLowerCase().includes($("#fq").value.toLowerCase())) }
+    function lineEl(l) {
+      const d = document.createElement("div"); const lv = l.level === "warning" ? "warn" : l.level; d.className = "ln " + lv;
+      const t = new Date(l.ts * 1000); d.innerHTML = `<span class="ts">${t.toTimeString().slice(0, 8)}</span>${esc(l.text)}`;
+      if (l.url && l.name) { const a = document.createElement("a"); a.href = l.url; a.download = l.name; a.textContent = " [download]"; a.style.color = "var(--info)"; d.append(a) }
+      d.hidden = !lineVisible(l); d.className += d.hidden ? " hide" : ""; return d
+    }
+    function addLine(l) { lines.push(l); if (lines.length > 6000) { lines.shift(); $("#con").firstChild && $("#con").firstChild.remove() } const el = lineEl(l); $("#con").append(el); if ($("#fscroll").checked) $("#con").scrollTop = 1e9 }
+    function refilter() { const c = $("#con");[...c.children].forEach((el, i) => { const h = !lineVisible(lines[i]); el.classList.toggle("hide", h) }) }
+    $$("[data-lv]").forEach(c => c.onchange = () => { c.checked ? (hidden.delete(c.dataset.lv), c.dataset.lv === "warn" && hidden.delete("warning")) : (hidden.add(c.dataset.lv), c.dataset.lv === "warn" && hidden.add("warning")); refilter() });
+    $("#fq").oninput = refilter;
+    $("#lclr").onclick = () => { lines.length = 0; $("#con").innerHTML = "" };
+    const logText = () => lines.map(l => `${new Date(l.ts * 1000).toISOString()} [${l.level}] ${l.text}`).join("\n");
+    $("#lcopy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(logText()).then(() => toast("Console copied", 1)) };
+    $("#lsave").onclick = () => dl("stm32-programming.log", logText());
+
+    /* ---------- run state ---------- */
+    function resetRun(c) { Object.assign(R, { wspd: null, paused: 0, pauseAt: 0, t1: null, eta: null, etaAt: 0, etaWorkAt: null, etaWorkSec: 0, etaWorkChunks: 0, etaSetupSec: null, etaSetupSamples: 0, etaResetSec: null, etaResetSamples: 0, etaResetAt: null, etaResetPending: false, etaTargetAt: null, etaTargetSetupRecorded: false, done: 0, total: 0, t0: 0, targets: {}, order: [], sectors: {}, cur: null, stage: {}, sub: null, summary: null, cfg: c }); lines.length = 0; $("#con").innerHTML = ""; $("#sumW").style.display = "none" }
+    function activeAt(ts) { const start = R.t0 || R.t1; return start ? Math.max(0, ts - start - R.paused - (R.pauseAt ? ts - R.pauseAt : 0)) : 0 }
+    function updateEta(ts) {
+      const active = activeAt(ts), remaining = R.total - R.done;
+      const singleTarget = R.order.length === 1;
+      if (R.etaWorkChunks <= 0 || (!singleTarget && (R.etaSetupSec === null || R.etaResetSec === null)) || remaining < 0) return;
+      const queued = R.order.filter(id => R.targets[id]?.status === "Undefined").length;
+      const running = R.order.filter(id => R.targets[id]?.status === "Running").length;
+      const setupRemaining = R.cur != null && R.targets[R.cur]?.status === "Running" && !R.etaTargetSetupRecorded && R.etaTargetAt !== null && R.etaSetupSec !== null
+        ? Math.max(0, R.etaSetupSec - (active - R.etaTargetAt))
+        : 0;
+      const resets = queued + running + (R.etaResetPending ? 1 : 0);
+      const resetElapsed = R.etaResetPending && R.etaResetAt !== null ? Math.max(0, active - R.etaResetAt) : 0;
+      const workEstimate = remaining * (R.etaWorkSec / R.etaWorkChunks);
+      const estimate = singleTarget ? workEstimate : workEstimate + queued * R.etaSetupSec + setupRemaining + Math.max(0, resets * R.etaResetSec - resetElapsed);
+      if (!Number.isFinite(estimate)) return;
+      R.eta = estimate;
+      R.etaAt = active;
+    }
+    function handle(e) {
+      R.skew = e.ts - Date.now() / 1000; /* server clock offset, refreshed by every event */
+      switch (e.type) {
+        case "start": resetRun(e.cfg); R.t0 = e.ts; tab("pr"); break;
+        case "state":
+          if (e.state === "waiting") R.pauseAt = e.ts; else if (R.pauseAt) { R.paused += e.ts - R.pauseAt; R.pauseAt = 0 }
+          setState(e.state); updateEta(e.ts); break;
+        case "targets": R.order = e.ids; e.ids.forEach(id => R.targets[id] = { status: "Undefined" }); break;
+        case "info": info = e.info; renderInfo(); break;
+        case "log": addLine({ ts: e.ts, level: e.level, text: e.text, src: e.src }); break;
+        case "dump": addLine({ ts: e.ts, level: "ok", text: `Flash dump ready: ${e.name}`, url: e.url, name: e.name }); break;
+        case "progress": {
+          const previous = R.done;
+          R.done = e.done; R.total = e.total;
+          if (!R.t1) R.t1 = e.ts;
+          const delta = R.done - previous, active = activeAt(e.ts);
+          if (["Programming", "Checking firmware", "Dumping flash"].includes(R.stage[R.cur]) && R.etaWorkAt !== null) {
+            R.etaWorkSec += Math.max(0, active - R.etaWorkAt);
+            R.etaWorkChunks += Math.max(0, delta);
+            R.etaWorkAt = active;
+          }
+          if (R.done !== previous) updateEta(e.ts);
+          break
+        }
+        case "wspeed": R.wspd = { v: e.bps, t: e.ts }; break;
+        case "sub": R.sub = e.desc ? e : null; break;
+        case "postfix": R.cur = e.id; break;
+        case "stage": {
+          const active = activeAt(e.ts);
+          if (["Programming", "Checking firmware", "Dumping flash"].includes(e.text)) {
+            if (R.order.length > 1) {
+              if (!R.etaTargetSetupRecorded && R.etaTargetAt !== null) {
+                const sample = Math.max(0, active - R.etaTargetAt);
+                R.etaSetupSamples++;
+                R.etaSetupSec = R.etaSetupSec === null ? sample : R.etaSetupSec + (sample - R.etaSetupSec) / R.etaSetupSamples;
+                R.etaTargetSetupRecorded = true;
+              }
+            }
+            R.etaWorkAt = active;
+          } else if (R.order.length > 1 && e.text === "Finalizing target") R.etaResetAt = active;
+          else if (R.order.length > 1 && !e.text && R.etaResetAt !== null) {
+            const sample = Math.max(0, active - R.etaResetAt);
+            R.etaResetSamples++;
+            R.etaResetSec = R.etaResetSec === null ? sample : R.etaResetSec + (sample - R.etaResetSec) / R.etaResetSamples;
+            R.etaResetAt = null;
+            R.etaResetPending = false;
+          }
+          R.stage[e.id] = e.text; R.cur = e.id;
+          if (R.order.length > 1 && e.text === "Finalizing target") R.etaResetPending = true;
+          if (e.text === "Probing bootloader") R.sectors = {};
+          updateEta(e.ts);
+          break
+        }
+        case "target": {
+          R.targets[e.id] = { ...(R.targets[e.id] || {}), status: e.status }; R.cur = e.id;
+          if (R.order.length > 1) {
+            if (e.status === "Running") {
+              R.etaTargetAt = activeAt(e.ts);
+              R.etaTargetSetupRecorded = false;
+            } else R.etaResetPending = true;
+          }
+          updateEta(e.ts);
+          break
+        }
+        case "sector": R.sectors[e.sector] = { state: e.state, done: e.done, total: e.total }; break;
+        case "prompt": $("#dtext").textContent = e.text; $("#modal").dataset.pid = e.pid; $("#modal").classList.add("on"); $("#dyes").focus(); break;
+        case "prompt_done": if ($("#modal").dataset.pid === e.pid) $("#modal").classList.remove("on"); break;
+        case "summary": R.summary = e; R.t1 = null; break;
+      }
+      schedule();
+    }
+    function setState(s) {
+      R.state = s; const busy = s !== "idle";
+      $("#go").disabled = busy || programInvalid;
+      $("#check").disabled = busy || formInvalid || checkInvalid;
+      $("#dump").disabled = busy || formInvalid;
+      $("#stop").disabled = !busy;
+      $("#status").classList.toggle("busy", busy);
+      $("#stState").innerHTML = s === "idle" ? "&#9679; Ready" : s === "waiting" ? "&#9679; Waiting for confirmation" : "&#9679; Working…";
+      $("#tstate").textContent = s === "idle" ? "" : s;
+      if (s !== "idle") document.body.dataset.busy = 1; else delete document.body.dataset.busy;
+      $$("#side input,#side select,#side .btn:not(#stop)").forEach(el => { if (!["go", "check", "dump"].includes(el.id)) el.disabled = busy });
+      conn();
+    }
+    let rq = 0; function schedule() { if (!rq) rq = requestAnimationFrame(() => { rq = 0; render() }) }
+    const STAT = { Undefined: ["undefined", ""], Running: ["running", "running"], Success: ["success", "success"], Warning: ["warning", "warning"], Fail: ["fail", "fail"] };
+    function render() {
+      const sn = Date.now() / 1000 + (R.skew || 0), run = R.state !== "idle";
+      const pct = Math.max(0, Math.min(100, R.total ? R.done / R.total * 100 : (R.summary ? 100 : 0)));
+      const elapsed = R.summary ? R.summary.seconds : (R.t1 && run ? sn - R.t1 : 0);
+      const active = R.t1 && run ? activeAt(sn) : 0; /* excludes time spent on confirmation dialogs */
+      $("#tbar>i").style.width = pct + "%"; $("#tbar").className = "bar big" + (R.summary ? (Object.values(R.summary.statuses).every(s => s === "Success") ? " ok" : Object.values(R.summary.statuses).some(s => s === "Fail") ? " err" : " warn") : "");
+      $("#sPct").textContent = pct.toFixed(1) + "%"; $("#sChunks").textContent = `${R.done} / ${R.total}`;
+      /* Keep the last measured write speed visible after the run completes. */
+      const w = R.wspd; const spd = R.summary && w ? w.v : run && R.state === "running" && R.stage[R.cur] === "Programming" && w && sn - w.t < 2 ? w.v : 0;
+      $("#sSpd").textContent = spd ? (spd / 1024).toFixed(2) + " KB/s" : "–"; $("#sEl").textContent = R.t1 || R.summary ? fmtT(elapsed) : "–";
+      /* Refresh on progress, smooth corrections, and count down between updates. */
+      const eta = R.eta === null ? null : Math.max(0, R.eta - Math.max(0, active - R.etaAt));
+      $("#sEta").textContent = run && R.state === "running" ? (eta === null ? "Learning…" : fmtT(eta)) : "–";
+      const stg = R.cur != null ? R.stage[R.cur] : ""; $("#sNow").textContent = run ? (R.cur != null ? `ID ${R.cur}${stg ? " · " + stg : ""}` : "Starting…") : R.summary ? "Finished" : "Idle";
+      const sb = R.sub; $("#subw").style.display = sb && run ? "" : "none"; if (sb) { $("#subt").textContent = `${sb.desc}  ${sb.done}/${sb.total}`; $("#subb").style.width = sb.total ? sb.done / sb.total * 100 + "%" : "0" }
+      $("#tgEmpty").style.display = R.order.length ? "none" : "";
+      $("#tgs").innerHTML = R.order.map(id => {
+        const t = R.targets[id] || { status: "Undefined" }, c = STAT[t.status] || STAT.Undefined;
+        return `<div class="tg ${c[1]}"><b class="mono">ID ${id}</b><div class="st">${t.status === "Running" ? esc((R.stage[id] || "running").toLowerCase()) : t.status === "Undefined" ? (R.summary ? "skipped" : "queued") : t.status.toLowerCase()}</div></div>`
+      }).join("");
+      $("#prMapW").style.display = R.order.length ? "" : "none"; renderSectors();
+      if (R.summary) {
+        $("#sumW").style.display = ""; const rows = Object.entries(R.summary.statuses);
+        $("#sum").innerHTML = `<tr><th>Device ID</th><th>Result</th></tr>` + rows.map(([id, s]) => `<tr><td class="mono">${id}</td><td><span class="tag ${s === "Success" ? "ok" : s === "Warning" || s === "Aborted" ? "warn" : s === "Fail" ? "err" : ""}">${s === "Undefined" ? "skipped" : s.toLowerCase()}</span></td></tr>`).join("") + `<tr><td>Duration</td><td class="mono">${R.summary.duration || "–"}</td></tr>`
+      }
+      $("#stPort").textContent = R.cfg ? "⇄ " + R.cfg.port : ""; $("#stBaud").textContent = R.cfg ? R.cfg.baudrate + " baud" : "";
+      const vals = Object.values(R.targets), ok = vals.filter(t => t.status === "Success").length, bad = vals.filter(t => t.status === "Fail").length;
+      $("#stTg").textContent = vals.length ? `targets ${ok}/${vals.length} ok` + (bad ? ` · ${bad} failed` : "") : "";
+      $("#stPct").textContent = R.total ? pct.toFixed(0) + "%" : "";
+      document.title = run && R.total ? `${pct.toFixed(0)}% · STM32 Programmer` : "STM32 UART Mass Programmer";
+    }
+    setInterval(() => { if (R.state !== "idle") { render() } $("#stClock").textContent = new Date().toTimeString().slice(0, 8) }, 1000);
+
+    $("#dyes").onclick = () => answer(true); $("#dno").onclick = () => answer(false);
+    function answer(v) { post("/api/answer", { pid: $("#modal").dataset.pid, answer: v }).catch(e => toast(e.message)); $("#modal").classList.remove("on") }
+    async function start(operation = "program") {
+      readForm(); try { await post("/api/start", { ...cfg, operation }) } catch (e) { toast(e.message) }
+    }
+    $("#go").onclick = () => start("program");
+    $("#check").onclick = () => start("check");
+    $("#dump").onclick = () => start("dump");
+    $("#stop").onclick = () => { post("/api/abort").then(() => toast("Abort requested – stopping at next step", 1)).catch(e => toast(e.message)) };
+    $("#dlsum").onclick = () => dl("stm32-report.json", JSON.stringify({ firmware: info, config: R.cfg, summary: R.summary, log: lines }, null, 1), "application/json");
+
+    /* ---------- SSE ---------- */
+    let es; function conn() { $("#conn").className = "dot " + (es && es.readyState === 1 ? (R.state === "idle" ? "on" : R.state === "waiting" ? "wait" : "busy") : "off") }
+    function connect() {
+      es = new EventSource("/api/events");
+      es.onopen = conn; es.onerror = conn;
+      es.onmessage = m => { try { handle(JSON.parse(m.data)) } catch (x) { console.error(x) } conn() };
+    }
+
+    /* ---------- boot ---------- */
+    (async () => {
+      try {
+        meta = await api("/api/meta");
+        $("#device").innerHTML = `<option value="auto">Auto-detect from bootloader PID</option>` + meta.devices.map(d => `<option value="${d.pid}">${esc(d.name)} (${d.pid})</option>`).join("") + `<option value="custom">Custom\u2026</option>`;
+        $("#bauds").innerHTML = meta.baudrates.map(b => `<option value="${b}">`).join("");
+        $("#hpdev").innerHTML = `${meta.devices.length} bootloader product IDs are built in (F0/F1/F2/F3/F4/F7, L0/L1/L4, G0/G4). Others: pick <b>Custom</b> and give the base address and erase-unit layout. Uploads directory: <code>${esc(meta.uploads)}</code>.`;
+        loadForm(); await Promise.all([loadFiles(), loadPorts()]);
+      } catch (e) { toast("Backend error: " + e.message) }
+      renderSectors(); validate(); loadStat(); connect(); render();
+    })();
+  </script>
+</body>
+
+</html>

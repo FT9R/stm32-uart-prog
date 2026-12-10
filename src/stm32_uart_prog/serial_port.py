@@ -1,221 +1,144 @@
 import sys
 import time
+from collections.abc import Callable
 
+import serial
 import serial.tools.list_ports
 from serial import SerialException
 
-from .loggers import log
+IO_ERRORS = (SerialException, OSError)
 
 
 class SerialPort(serial.Serial):
-    RECONNECT_INTERVAL = 2
-    ports_valid: dict[str, str] = {}
+    """Serial port that survives unplug/replug (USB adapters, usbip): an I/O error closes the port,
+    waits for it to come back (same name, or the same USB adapter under a new name) and reopens it
+    with the same settings. The failed call returns empty/False; callers retry as usual."""
+
+    RECONNECT_TIMEOUT = 30.0  # [s] how long a vanished port is waited for
+    RECONNECT_POLL = 0.5  # [s]
+    on_event: Callable[[str, str], None] | None = None  # (level, text) -> UI / notifications
+    cancelled: Callable[[], bool] = lambda: False  # lets the caller cut a long wait short
 
     def __init__(self, port: str, baudrate: int, parity=serial.PARITY_NONE, timeout: float | None = None):
-        self.connected_time = time.perf_counter()
-        self.log = log.with_context(port or "no ctx")
-
-        if not SerialPort.ports_valid:
-            SerialPort.__scan_ports()
-        if sys.platform.startswith("win"):
-            port = port.upper()
-        if port not in SerialPort.ports_valid.keys():
-            self.log.error(f"{port}: could not find port")
-            raise SerialException(f"{port}: could not find port")
+        port = port.upper() if sys.platform.startswith("win") else port
+        info = self.available().get(port)
+        self._listed = info is not None  # virtual / usbip ports may be missing from the enumeration
+        self._usb_id = self._ident(info)
+        if not self._listed:
+            self._emit("warning", f"Port {port}: not in the port list, trying to open anyway")
 
         super().__init__(port=port, baudrate=baudrate, bytesize=8, parity=parity, stopbits=1, timeout=timeout, exclusive=True)
-        self.log.info(f"opened: {self}")
+        self._emit("info", f"Opened: {self}")
 
-    def reconnect(self, se: SerialException | Exception):
-        if not self.port:
-            return  # Prevent reconnecting if was not connected at least once
-        if time.perf_counter() - self.connected_time < SerialPort.RECONNECT_INTERVAL:
-            time.sleep(self.timeout or 0.1)
-            return  # Prevent rapid reconnect attempts
+    # ---- discovery
+    @staticmethod
+    def available() -> dict:
+        """Fresh scan: {device name: ListPortInfo}. Never cached, so ports attached later are seen."""
+        win = sys.platform.startswith("win")
+        return {(p.device.upper() if win else p.device): p for p in serial.tools.list_ports.comports()}
 
-        time.sleep(0.5)
-        self.log.error(f"{getattr(self, 'port', 'PORT:')}: {se}")
+    @staticmethod
+    def _ident(info):
+        return (info.vid, info.pid, info.serial_number) if info is not None and info.vid else None
+
+    def _find(self) -> str | None:
+        """Our port's current name: same name, else the same USB adapter re-enumerated under another one."""
+        if not self._listed:
+            return self.port  # cannot be enumerated: just try to open it
+        ports = self.available()
+        if self.port in ports:
+            return self.port
+        same = [d for d, p in ports.items() if self._usb_id and self._ident(p) == self._usb_id]
+        return same[0] if len(same) == 1 else None
+
+    # ---- recovery
+    def _emit(self, level: str, text: str):
+        if self.on_event:
+            self.on_event(level, text)
+        else:
+            print(text)
+
+    def reconnect(self, err: Exception | None = None, timeout: float | None = None) -> bool:
+        """Close and reopen, waiting for the port to reappear. True when it is usable again."""
+        self._emit("warning", f"Port {self.port}: {err or 'port closed'} - waiting for the port")
         try:
             self.close()
-            SerialPort.ports_valid.clear()  # Clear the cached ports
-            self.__init__(self.port, self.baudrate, self.parity, self.timeout)
-        except SerialException as se:
-            self.log.exception(f"{se}")
+        except IO_ERRORS:
+            pass
+        deadline = time.monotonic() + (self.RECONNECT_TIMEOUT if timeout is None else timeout)
+        while not self.cancelled():
+            name = self._find()
+            if name:
+                try:
+                    self.port = name
+                    self.open()  # baudrate/parity/timeout are kept by pyserial
+                    self.reset_input_buffer()
+                    self._emit("info", f"Port {name}: reconnected")
+                    return True
+                except IO_ERRORS:
+                    pass
+            if time.monotonic() > deadline:
+                break
+            time.sleep(self.RECONNECT_POLL)
+        self._emit("error", f"Port {self.port}: could not reconnect")
+        return False
 
-    def send_data(self, data: bytes):
+    def _guard(self, fn, default):
+        """Run an I/O action; on port errors try to recover and return `default`."""
         try:
-            if getattr(self, "is_open", False):
-                written = self.write(data)
-                if written != len(data):
-                    raise SerialException(f"incomplete write: {written}/{len(data)}")
-                self.flush()
-                time.sleep(0)
-                self.log.debug(f"{len(data)} bytes: {data.hex(sep=' ').upper()}")
-            else:
-                raise SerialException("port is not open during send_data")
-        except SerialException as se:
-            self.reconnect(se)
+            if not self.is_open:
+                raise SerialException("port is not open")
+            return fn()
+        except IO_ERRORS as e:
+            self.reconnect(e)
+        except Exception as e:
+            self._emit("error", f"Unexpected serial error: {e}")
+        return default
 
-    def recv_data(self, size: int = 1, stall_timeout: float = 0):
-        """Receive data from the serial port
-        Args:
-            size (int): The number of bytes to read
-            stall_timeout (float): Timeout in seconds to wait for data changes before giving up
-        Returns:
-            bytes: The received data
-        Notes:
-            - If no `stall_timeout` provided, default serial timeout will be used
-        """
+    # ---- I/O
+    def send_data(self, data: bytes) -> bool:
+        def tx():
+            written = self.write(data)
+            if written != len(data):
+                raise SerialException(f"incomplete write: {written}/{len(data)}")
+            self.flush()
+            return True
 
+        return self._guard(tx, False)
+
+    def recv_data(self, size: int = 1, stall_timeout: float = 0) -> bytes:
+        """Read `size` bytes. With `stall_timeout` wait that long for new data before giving up,
+        otherwise the port's own timeout applies. Returns what was received (may be short)."""
+        if stall_timeout < 0:
+            raise ValueError("stall_timeout must be a non-negative float")
         data = bytearray()
 
-        try:
-            if stall_timeout < 0:
-                raise ValueError("stall_timeout must be a non-negative float")
-            if not getattr(self, "is_open", False):
-                raise SerialException("port is not open during recv_data")
+        def rx():
+            if not stall_timeout:
+                data.extend(self.read(size))
+                return
+            last = time.perf_counter()
+            while len(data) < size:
+                n = min(self.in_waiting, size - len(data))
+                chunk = self.read(n) if n else b""
+                if chunk:
+                    data.extend(chunk)
+                    last = time.perf_counter()
+                elif time.perf_counter() - last > stall_timeout:
+                    self._emit("warning", f"Stall timeout: got {len(data)} of {size} bytes {data.hex(sep=' ').upper()}")
+                    return
+                else:
+                    time.sleep(min(1e-2, stall_timeout))
 
-            if stall_timeout:
-                start_time = time.perf_counter()
-                while len(data) < size:
-                    available = self.in_waiting
-                    if available:
-                        if available > size - len(data):
-                            self.log.warning(f"available bytes {available} exceed remaining {size - len(data)}")
-                            available = size - len(data)
-                        chunk = self.read(available)
-                        if chunk:
-                            data.extend(chunk)
-                            start_time = time.perf_counter()
-                        else:
-                            self.log.error("bytes available in buffer but could not read any data")
-                    elif time.perf_counter() - start_time > stall_timeout:
-                        self.log.warning(f"stall timeout after waiting for {size} bytes, got {len(data)} bytes {data.hex(sep=' ').upper()}")
-                        return bytes(data)
-                    else:
-                        time.sleep(min(1e-2, stall_timeout))
-            else:
-                data = bytearray(self.read(size))  # Read with default timeout
-
-            data_length = len(data)
-            if data_length == size:
-                self.log.debug(f"{data_length} bytes: {data.hex(sep=' ').upper()}")
-            elif data_length != 0:
-                self.log.debug(f"length {data_length} does not match requested size {size}: {data.hex(sep=' ').upper()}")
-            else:
-                self.log.debug("no data received")
-        except SerialException as se:
-            self.reconnect(se)
-        except Exception as e:
-            self.log.exception(f"common error during data rcv: {e}")
+        self._guard(rx, None)
         return bytes(data)
 
-    def recv_all(self):
-        data = bytes()
-
-        try:
-            if not getattr(self, "is_open", False):
-                raise SerialException("port is not open during recv_all")
-            data = self.read_all()
-            if data:
-                self.log.debug(f"{len(data)} bytes: {data.hex(sep=' ').upper()}")
-            else:
-                self.log.debug("no data received")
-                pass
-        except SerialException as se:
-            self.reconnect(se)
-        except Exception as e:
-            self.log.exception(f"common error during data frame rcv: {e}")
-        return bytes() if data is None else data
+    def recv_all(self) -> bytes:
+        data = self._guard(self.read_all, b"") or b""
+        return data
 
     def reset_input(self):
-        try:
-            if getattr(self, "is_open", False):
-                if self.in_waiting:
-                    self.log.debug(f"discarding input buffer with {self.in_waiting} bytes")
-                self.read_all()
-            else:
-                raise SerialException("port is not open during reset_input")
-        except (SerialException, Exception) as se_e:
-            self.reconnect(se_e)
+        self._guard(self.read_all, None)
 
     def reset_output(self):
-        try:
-            if getattr(self, "is_open", False):
-                self.reset_output_buffer()
-            else:
-                raise SerialException("port is not open during reset_output")
-        except (SerialException, Exception) as se_e:
-            self.reconnect(se_e)
-
-    @classmethod
-    def __scan_ports(cls):
-        cls.ports_valid.clear()
-        ports = serial.tools.list_ports.comports()
-        for dev in ports:
-            port_key = dev.device.upper() if sys.platform.startswith("win") else dev.device
-            cls.ports_valid[port_key] = f"{dev.description}, manufacturer: {dev.manufacturer}, location: {dev.location}"
-        log.info(f"Available ports:\n{chr(10).join(f'{k}: {v}' for k, v in cls.ports_valid.items())}")
-
-    @classmethod
-    def pick_port(cls):
-        dev_name = "COM" if sys.platform.startswith("win") else "/dev/tty"
-        candidates: list[tuple[str, str]] = []
-        choice = str()
-
-        # Get all ports
-        cls.__scan_ports()
-        for port, desc in cls.ports_valid.items():
-            if port.startswith(dev_name):
-                candidates.append((port, desc))
-
-        # Filter by name
-        if not candidates:
-            print("No ports found")
-            raise SerialException("No serial ports found")
-
-        print("Available ports:")
-        for i, (port, desc) in enumerate(candidates):
-            print(f"\t[{i}] - {port}: {desc}")
-
-        # Let the user choose the right one
-        while True:
-            user_input = input("Which port to use? ").strip()
-            if not user_input.isdigit():
-                print("Invalid input: enter a non-negative integer")
-                continue
-            index = int(user_input)
-            if index >= len(candidates):
-                print(f"Invalid selection: enter a number between 0 and {len(candidates) - 1}")
-                continue
-            choice, _ = candidates[index]
-            break
-        return choice
-
-
-if __name__ == "__main__":
-    request = "Hello from serial port"
-    response = str()
-
-    try:
-        port = SerialPort.pick_port()
-        sp = SerialPort(port, 115200, timeout=0.1)
-    except SerialException as se:
-        print(se)
-        exit(1)
-
-    if not sp.is_open:
-        print("Could not open serial port")
-        exit(1)
-
-    print("Listening...")
-    time.sleep(1)
-    sp.send_data(request.encode())
-    time.sleep(10)
-    response = sp.recv_all().decode(errors="replace")
-    print(f"Received {len(response)} bytes: {response}" if response else "No data received")
-    sp.close()
-    time.sleep(1)
-
-    if sp.is_open:
-        print("Could not close serial port")
+        self._guard(self.reset_output_buffer, None)
